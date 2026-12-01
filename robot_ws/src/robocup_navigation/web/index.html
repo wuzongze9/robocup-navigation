@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#153c56">
+  <title>RoboCup · 导航操作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/keyboard.js" defer></script>
+  <script src="/speed.js" defer></script>
+  <script src="/scan.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="sticky-chrome" id="sticky-chrome">
+  <div id="mode-banner" class="mode-banner" role="status">正在连接本地操作台…</div>
+  <header class="app-header">
+    <a class="brand" href="/" aria-label="导航操作台首页">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="12"/><path d="M10 27V12h11v9h9M10 21h7M26 10v5"/><circle cx="28" cy="27" r="4"/></svg>
+      <span><strong>导航操作台</strong><small>ROBOCUP / LOCAL CONSOLE</small></span>
+    </a>
+    <div class="header-actions">
+      <button id="connection-pill" class="pill" type="button" title="重新连接 / 输入访问口令" aria-label="重新连接操作台或输入访问口令"><i></i>连接中</button>
+      <button id="stop-button" class="button danger stop-button" type="button"><span class="stop-symbol" aria-hidden="true"></span>停止任务</button>
+    </div>
+  </header>
+  </div>
+
+  <nav class="tabs" aria-label="操作流程">
+    <button class="tab active" data-tab="mapping" type="button" aria-selected="true"><span>01</span>现场建图</button>
+    <button class="tab" data-tab="waypoints" type="button" aria-selected="false"><span>02</span>地图与点位</button>
+    <button class="tab" data-tab="tasks" type="button" aria-selected="false"><span>03</span>比赛执行</button>
+    <div class="tab-tail">车端运行 · 浏览器操作</div>
+  </nav>
+
+  <div class="status-strip" aria-live="polite">
+    <span><i id="robot-dot" class="status-dot"></i>模式 <b id="robot-mode">—</b></span>
+    <span>地图 <b id="active-map-label">尚未加载</b></span>
+    <span>定位 <b id="localization-label">待连接</b></span>
+    <span>控制 <b id="control-label">—</b></span>
+    <span title="仅为新鲜里程计速度反馈，不替代实体急停">轮速反馈 <b id="stationary-label">待连接</b></span>
+    <span id="motion-status" class="motion-status">运动状态待确认</span>
+  </div>
+  <section class="motion-control-bar" aria-label="运动许可"><button id="motion-toggle" class="button primary" type="button" aria-pressed="false" disabled>启用运动</button><p id="motion-control-note" role="status">正在检查车端运动条件…</p></section>
+  <div id="system-alert" class="system-alert" role="alert" hidden></div>
+
+  <main class="workspace" id="workspace">
+    <section class="map-card" aria-label="地图操作区">
+      <div class="map-heading">
+        <div><span class="eyebrow">WORKSPACE MAP</span><h1 id="map-title">现场地图</h1></div>
+        <button id="sidebar-toggle" class="button ghost compact" type="button" aria-expanded="true">收起面板 <span aria-hidden="true">›</span></button>
+      </div>
+      <div class="map-toolbar">
+        <div class="segmented" aria-label="地图工具">
+          <button id="tool-pan" class="selected" data-tool="pan" type="button">浏览</button>
+          <button id="tool-waypoint" data-tool="waypoint" type="button">录点</button>
+          <button id="tool-initial" data-tool="initial" type="button">初始定位</button>
+        </div>
+        <div class="view-tools">
+          <button id="scan-toggle" class="button ghost compact selected" type="button" aria-pressed="true" title="显示或隐藏激光点云">激光</button>
+          <button id="zoom-out" class="icon-button" type="button" aria-label="缩小地图">−</button>
+          <button id="zoom-in" class="icon-button" type="button" aria-label="放大地图">＋</button>
+          <button id="fit-map" class="button ghost compact" type="button">适配</button>
+          <button id="rotate-map" class="icon-button" type="button" aria-label="顺时针旋转视图15度">↻</button>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="canvas-wrap">
+        <canvas id="map-canvas" tabindex="0" aria-label="地图。浏览模式可拖动，双指缩放；录点模式点击位置并拖出朝向。"></canvas>
+        <div id="map-empty" class="map-empty"><span class="empty-map-icon" aria-hidden="true">⌖</span><strong>等待地图</strong><p>开始建图，或从右侧选择已保存的地图。</p></div>
+        <div id="interaction-hint" class="interaction-hint">拖动平移 · 滚轮或双指缩放</div>
+        <div id="scan-status" class="scan-status">等待激光数据…</div>
+        <div class="map-key"><span><i class="key-robot"></i>机器人</span><span><i class="key-goal"></i>目标点</span><span><i class="key-start"></i>起点</span><span><i class="key-scan"></i>实时激光</span><span><i class="key-preview"></i>初始位姿预览</span></div>
+        <div class="map-metrics"><span id="map-scale">—</span><span id="view-angle">视图 0°</span></div>
+      </div>
+      <div class="map-footer"><span id="pointer-coordinates">地图坐标系 / map</span><span id="localization-detail" class="localization-detail">切到导航模式并设置初始定位后，用激光核对墙线。</span><span id="map-resolution">未加载栅格</span></div>
+    </section>
+
+    <aside id="side-panel" class="side-panel" aria-label="操作面板">
+      <section id="panel-mapping" class="tab-panel">
+        <div class="panel-title"><span class="eyebrow">MAPPING</span><h2>先走一遍，留好地图</h2><p>手动观察环境，保存后再为比赛标点。</p></div>
+        <div class="step-line"><span class="step active">1 建图</span><i></i><span class="step">2 保存</span><i></i><span class="step">3 标点</span></div>
+        <div class="button-row"><button id="mapping-start" class="button primary" type="button">开始建图</button><button id="mode-idle" class="button secondary" type="button">回到空闲</button></div>
+        <p class="helper">建图不会自动行驶。点击上方「启用运动」，再展开下方遥控区，启用键盘遥控或按住方向按钮移动。</p>
+        <section class="panel-section">
+          <div class="section-title"><h3>保存地图版本</h3><span class="tag">不覆盖旧地图</span></div>
+          <label class="field">地图名称<input id="map-name" maxlength="64" placeholder="例如：比赛场地 · 第一版" autocomplete="off"></label>
+          <button id="map-save" class="button primary full-width" type="button">保存当前地图</button>
+          <p class="helper">保存后点击「回到空闲」，再到「地图与点位」标点。点位和路线跟随地图版本。</p>
+        </section>
+        <section class="panel-section saved-map-section">
+          <div class="section-title"><h3>已保存的地图</h3><button class="text-button maps-refresh" type="button">刷新</button></div>
+          <div id="saved-maps-mapping" class="saved-maps"></div>
+        </section>
+      </section>
+
+      <section id="panel-waypoints" class="tab-panel" hidden>
+        <div class="panel-title"><span class="eyebrow">MAP & WAYPOINTS</span><h2>点位置，拖出朝向</h2><p>录点只保存位置，不启动机器人运动。</p></div>
+        <div class="map-selector-row"><label class="field">当前地图<select id="map-select"><option value="">暂无地图</option></select></label><button class="icon-button maps-refresh" type="button" aria-label="刷新地图与点位">↻</button></div>
+        <p id="map-selection-note" class="helper">空闲模式下可更换地图。</p>
+        <div class="button-row"><button id="new-waypoint" class="button primary" type="button">地图录点</button><button id="record-pose" class="button secondary" type="button">记录停车位置</button></div>
+        <section class="panel-section point-editor">
+          <div class="section-title"><h3 id="point-editor-title">新建航点</h3><button id="clear-selection" class="text-button" type="button">重置</button></div>
+          <div id="no-draft" class="inline-empty">先在地图上点位置并拖出朝向，或记录停车位置。</div>
+          <div id="draft-fields" hidden>
+            <div class="field-grid">
+              <label class="field">快速命名<select id="point-preset"><option value="">自定义名称</option><option>入口</option><option>客厅</option><option>卧室</option><option>餐厅</option><option>书房</option><option>出口</option></select></label>
+              <label class="field">用途<select id="point-role"><option value="goal">目标点</option><option value="start">初始点</option><option value="transit">途经点</option></select></label>
+            </div>
+            <label class="field">航点名称<input id="point-name" maxlength="64" autocomplete="off" placeholder="给这个位置起个名字"></label>
+            <div class="coordinate-grid"><span>X <b id="draft-x">—</b> m</span><span>Y <b id="draft-y">—</b> m</span><label>朝向 <input id="draft-yaw" type="number" min="-180" max="180" step="1" inputmode="decimal"> °</label></div>
+            <div id="initial-nudge" class="nudge-row" hidden><span>位置微调 · 每次 5 cm</span><div class="nudge-buttons"><button type="button" class="button ghost compact" data-nudge="x:-0.05">X −5</button><button type="button" class="button ghost compact" data-nudge="x:0.05">X ＋5</button><button type="button" class="button ghost compact" data-nudge="y:-0.05">Y −5</button><button type="button" class="button ghost compact" data-nudge="y:0.05">Y ＋5</button></div></div>
+            <p id="draft-note" class="helper"></p>
+            <button id="waypoint-save" class="button primary full-width" type="button">保存航点</button>
+            <button id="initial-confirm" class="button teal full-width" type="button" hidden>确认设置初始位姿</button>
+          </div>
+        </section>
+        <section class="panel-section">
+          <div class="section-title"><h3>地图点位 <span id="waypoint-count" class="count">0</span></h3><button id="waypoints-refresh" class="text-button" type="button">刷新点位</button></div>
+          <p class="helper">点击查看 · ＋加入路线 · 同一点不会重复加入</p>
+          <div id="waypoint-list" class="waypoint-list"></div>
+        </section>
+      </section>
+
+      <section id="panel-tasks" class="tab-panel" hidden>
+        <div class="panel-title"><span class="eyebrow">AUTONOMOUS MISSION</span><h2>确认路线，开始执行</h2><p>入口用来定位；默认目标为四个房间和出口。</p></div>
+        <div id="task-state-card" class="task-state-card"><span id="task-state-label">尚未开始</span><strong id="task-progress-text">等待任务</strong><div class="progress-track"><div id="task-progress-bar"></div></div><p id="task-detail">在地图与点位页准备目标，然后检查路线。</p></div>
+        <div id="readiness-checks" class="readiness-checks"></div>
+        <label class="depth-option"><input id="depth-navigation-toggle" type="checkbox"> 深度避障（试验，需先完成安装校准）</label><p id="depth-navigation-note" class="helper">空闲模式下选择；仅导航时启动相机。此开关不代表已完成避障验收。</p>
+        <button id="navigation-start" class="button secondary full-width" type="button">切换到导航模式</button>
+        <div class="section-title route-heading"><h3>本次路线 <span id="route-count" class="count">0</span></h3><button id="route-default" class="text-button" type="button">使用默认目标</button></div>
+        <p class="helper">顺序即执行顺序。可加入途经点，任务开始后锁定编辑。</p>
+        <ol id="route-list" class="route-list"></ol>
+        <button id="route-preview" class="button secondary full-width" type="button">检查路线（不运动）</button><p id="preview-result" class="helper">路线检查只计算规划路径，不保证执行时的动态避障效果。</p>
+        <div class="mission-actions"><button id="task-start" class="button primary full-width" type="button">开始自主任务</button><div class="button-row"><button id="task-pause" class="button secondary" type="button">暂停任务</button><button id="task-resume" class="button teal" type="button">继续任务</button></div></div>
+        <p id="motion-disabled-note" class="notice" hidden>运动尚未启用。请点击上方「启用运动」。切换运动许可不需要重启建图。</p>
+        <details class="panel-section event-section"><summary>最近运行记录</summary><ol id="event-list" class="event-list"></ol><button id="logs-export" class="button secondary full-width" type="button">下载运行日志 JSON</button><p class="helper">导出操作台记录；不包含地图原图、点位备份或实车验收结论。</p></details>
+      </section>
+
+      <details id="manual-panel" class="manual-panel">
+        <summary><span><i class="status-dot"></i>键盘与按住式遥控</span><span class="small muted">松开撤销速度</span></summary>
+        <div class="manual-content">
+          <p id="manual-note" class="helper">按住方向键申请接管。松开、失焦或断线会停车并释放控制。</p>
+          <section class="speed-controls" aria-label="手动遥控速度">
+            <div class="section-title"><h3>遥控调速</h3><span class="tag">本页键盘 / 方向按钮</span></div>
+            <div class="button-row speed-presets"><button class="button secondary" type="button" data-speed-preset="fine">精细</button><button class="button secondary" type="button" data-speed-preset="normal">常用</button><button class="button secondary" type="button" data-speed-preset="fast">快速</button></div>
+            <label class="speed-field" for="speed-linear"><span>前后速度 <output id="speed-linear-value" for="speed-linear">0.20 m/s</output></span><input id="speed-linear" type="range" min="0.05" max="0.40" step="0.01" value="0.20"></label>
+            <label class="speed-field" for="speed-angular"><span>转向速度 <output id="speed-angular-value" for="speed-angular">0.50 rad/s</output></span><input id="speed-angular" type="range" min="0.10" max="0.80" step="0.01" value="0.50"></label>
+            <p id="speed-note" class="helper" role="status">开始建图或导航后读取车端上限。</p>
+          </section>
+          <div class="keyboard-control"><button id="keyboard-toggle" class="button teal full-width" type="button" aria-pressed="false" disabled>启用键盘遥控</button><p id="keyboard-status" role="status">键盘未启用 · 每次打开页面需手动启用</p><p class="helper">按住 W/S 前进后退、A/D 左右转，或使用方向键。也支持厂家九宫格（见下）：i/, 前后，j/l 转向，u o m . 斜向，k 停车但保持键盘。一次一个方向，松开撤销速度；非输入区按空格停止任务。输入框中正常输入空格，输入文字或切走页面会关闭键盘遥控。</p><div class="key-grid" aria-label="九宫格按键说明"><span><kbd>u</kbd>左前</span><span><kbd>i</kbd>前进</span><span><kbd>o</kbd>右前</span><span><kbd>j</kbd>左转</span><span><kbd>k</kbd>停车</span><span><kbd>l</kbd>右转</span><span><kbd>m</kbd>左后</span><span><kbd>,</kbd>后退</span><span><kbd>.</kbd>右后</span></div><p class="helper">键鼠可接小车，也可在电脑浏览器操作。手机请按住下方方向按钮。一次仅一个控制端。</p></div>
+          <button id="manual-arm" class="button secondary full-width" type="button" hidden>释放手动控制</button>
+          <div class="dpad" aria-label="按住方向键遥控">
+            <button data-drive="forward" class="drive forward" type="button" aria-label="按住向前">↑</button>
+            <button data-drive="left" class="drive left" type="button" aria-label="按住左转">↶</button>
+            <span class="dpad-center" aria-hidden="true">HOLD</span>
+            <button data-drive="right" class="drive right" type="button" aria-label="按住右转">↷</button>
+            <button data-drive="backward" class="drive backward" type="button" aria-label="按住向后">↓</button>
+          </div>
+          <p class="helper center">手动遥控 · 一次只允许一个控制端</p>
+        </div>
+      </details>
+    </aside>
+  </main>
+  <footer class="app-footer"><span>ROS到家——先别扫地我在启动</span><span>网页停止不能代替实体急停</span></footer>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="access-dialog" class="access-dialog">
+    <form id="access-form"><span class="eyebrow">LOCAL NETWORK ACCESS</span><h2>连接导航操作台</h2><p>请输入本地操作台的访问口令。</p><label class="field">访问口令<input id="access-key" type="password" autocomplete="current-password" required></label><p id="access-error" class="helper"></p><div class="button-row"><button id="access-cancel" class="button secondary" type="button">取消</button><button class="button primary" type="submit">连接</button></div></form>
+  </dialog>
+</body>
+</html>

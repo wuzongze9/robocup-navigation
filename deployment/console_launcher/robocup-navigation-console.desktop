@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=RoboCup 导航操作台
+Comment=启动并打开小车建图、地图与导航操作台
+Exec=/usr/bin/python3 /home/wheeltec/robocup_ws/open_navigation_console.py
+TryExec=/usr/bin/python3
+Path=/home/wheeltec/robocup_ws
+Icon=/home/wheeltec/robocup_ws/robocup_navigation.svg
+Terminal=false
+StartupNotify=false
+Categories=Education;Science;

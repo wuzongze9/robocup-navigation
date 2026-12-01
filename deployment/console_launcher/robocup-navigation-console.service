@@ -1,0 +1,16 @@
+[Unit]
+Description=RoboCup navigation web console
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=/home/wheeltec/robocup_ws
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/home/wheeltec/.config/robocup-navigation/console.env
+ExecStart=/bin/bash /home/wheeltec/robocup_ws/run_navigation_console_service.sh
+Restart=on-failure
+RestartSec=3
+KillMode=mixed
+TimeoutStopSec=60
+

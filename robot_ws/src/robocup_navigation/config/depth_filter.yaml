@@ -1,0 +1,25 @@
+robocup_depth_filter:
+  ros__parameters:
+    input_type: depth_image
+    input_topic: /camera/depth/image_raw
+    camera_info_topic: /camera/depth/camera_info
+    process_hz: 8.0
+    stride: 4
+    min_range: 0.25
+    max_range: 2.5
+    min_height: 0.03
+    max_height: 0.32
+    leaf: 0.04
+    max_points: 6000
+    max_age: 0.5
+    calibration_verified: false
+    use_calibrated_mount: true
+    mount_x: 0.107
+    mount_y: 0.0
+    mount_z: 0.1539728394730459
+    mount_quaternion:
+    - 0.5015711021994691
+    - -0.5047459767600909
+    - 0.4952489437792445
+    - -0.49838379996590365
+    clear_max_range: 4.0
