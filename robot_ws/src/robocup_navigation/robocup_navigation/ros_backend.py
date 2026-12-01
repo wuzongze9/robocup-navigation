@@ -32,6 +32,7 @@ try:
     from nav_msgs.msg import OccupancyGrid, Odometry
     from sensor_msgs.msg import LaserScan
     from std_msgs.msg import Float32, String
+    from std_srvs.srv import Empty
     from tf2_ros import Buffer, TransformListener
 except ImportError as import_error:
     _ROS_ERROR = str(import_error)
@@ -89,6 +90,10 @@ class RosBackend:
     TF_MAX_AGE = 1.0
     GUARD_MAX_AGE = 0.50
     CANCEL_TIMEOUT = 3.0
+    INITIAL_REFRESH_ATTEMPTS = 3
+    INITIAL_REFRESH_DELAY = 0.25
+    INITIAL_REFRESH_INTERVAL = 0.5
+    INITIAL_REFRESH_TIMEOUT = 4.0
 
     def __init__(self, data_dir):
         self.data_dir = Path(data_dir)
@@ -109,6 +114,7 @@ class RosBackend:
         self._pose_stamp = None
         self._initial_pose_map_key = None
         self._initial_pose_stamp_ns = None
+        self._reset_initial_refresh()
         self._pose = None
         self._tf_age = None
         self._tf_error = None
@@ -270,6 +276,9 @@ class RosBackend:
                 'initial_pose_submitted': bool(self._map_key is not None
                                               and self._initial_pose_map_key == self._map_key),
                 'amcl_covariance': copy.deepcopy(self._amcl_covariance),
+                'initial_pose_refresh': {'pending': self._initial_refresh_due is not None,
+                                         'attempts': self._initial_refresh_attempts,
+                                         'error': self._initial_refresh_error},
                 'health_detail': {'executor_error': self._runtime_error, 'tf_error': self._tf_error},
                 'conflict_nodes': list(self._conflict_nodes),
                 'discovery_ready': bool(connected and self._started_at is not None
@@ -409,6 +418,7 @@ class RosBackend:
             self._amcl_covariance = None
             self._initial_pose_map_key = None
             self._initial_pose_stamp_ns = None
+            self._reset_initial_refresh()
 
     def acknowledge_mode_restart(self):
         """Clear an unknown-cancellation fault after a managed stack restart.
@@ -484,6 +494,66 @@ class RosBackend:
             self._initial_pose_map_key = self._map_key
             self._initial_pose_stamp_ns = self._stamp_ns(message)
             self._node.initial_pose.publish(message)
+            self._reset_initial_refresh()
+            now = time.monotonic()
+            self._initial_refresh_due = now + self.INITIAL_REFRESH_DELAY
+            self._initial_refresh_deadline = now + self.INITIAL_REFRESH_TIMEOUT
+
+    def _reset_initial_refresh(self):
+        self._initial_refresh_due = None
+        self._initial_refresh_deadline = None
+        self._initial_refresh_future = None
+        self._initial_refresh_attempts = 0
+        self._initial_refresh_error = None
+
+    def _refresh_initial_pose(self):
+        """Ask AMCL for a fresh scan estimate, never a velocity or a goal.
+
+        Initial AMCL output may carry the scan timestamp just before the pose
+        submission. Keep the stale-message rejection and request a later scan.
+        The ROS timer polls futures; it never blocks waiting for this service.
+        """
+        with self._lock:
+            if self._initial_refresh_due is None:
+                return
+            if (self._closing or self._amcl_seen or self._active is not None
+                    or self._mode != 'idle' or self._initial_pose_stamp_ns is None
+                    or self._map_key is None or self._initial_pose_map_key != self._map_key):
+                self._initial_refresh_due = None
+                self._initial_refresh_future = None
+                return
+            now = time.monotonic()
+            if now >= self._initial_refresh_deadline:
+                self._initial_refresh_error = 'AMCL stationary refresh timed out; localization remains unconfirmed.'
+                self._initial_refresh_due = None
+                self._initial_refresh_future = None
+                return
+            if now < self._initial_refresh_due:
+                return
+            pending = self._initial_refresh_future
+            if pending is not None:
+                if not pending.done():
+                    return
+                try:
+                    pending.result()
+                except Exception as error:
+                    self._initial_refresh_error = str(error)
+                self._initial_refresh_future = None
+            if self._initial_refresh_attempts >= self.INITIAL_REFRESH_ATTEMPTS:
+                self._initial_refresh_error = self._initial_refresh_error or 'No fresh AMCL estimate after stationary refresh.'
+                self._initial_refresh_due = None
+                return
+            self._initial_refresh_attempts += 1
+            self._initial_refresh_due = now + self.INITIAL_REFRESH_INTERVAL
+            try:
+                client = self._node.nomotion_update
+                if not client.service_is_ready():
+                    self._initial_refresh_error = 'AMCL stationary refresh service is not ready.'
+                    return
+                self._initial_refresh_future = client.call_async(Empty.Request())
+                self._initial_refresh_error = None
+            except Exception as error:
+                self._initial_refresh_error = str(error)
 
     def plan_path(self, start, goal, timeout=5.0):
         """Compute a path without moving. Call from an HTTP/background thread.
@@ -771,6 +841,7 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
         self.initial_pose = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 1)
         self.navigator = ActionClient(self, NavigateToPose, '/navigate_to_pose')
         self.planner = ActionClient(self, ComputePathToPose, '/compute_path_to_pose')
+        self.nomotion_update = self.create_client(Empty, '/request_nomotion_update')
         self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
         self.create_subscription(LaserScan, '/scan', self.on_scan, sensors)
         self.create_subscription(Odometry, '/odom_combined', self.on_odom, sensors)
@@ -839,6 +910,7 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
                 self.backend._initial_pose_stamp_ns = None
                 self.backend._amcl_seen = False
                 self.backend._amcl_covariance = None
+                self.backend._reset_initial_refresh()
                 self.backend._pose = None
                 self.backend._tf_age = None
             self.backend._map = data
@@ -879,6 +951,10 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
             backend._amcl_seen = (message.header.frame_id == 'map'
                                   and all(math.isfinite(v) and v >= 0 for v in values))
             self.backend._amcl_covariance = values
+            if backend._amcl_seen:
+                backend._initial_refresh_due = None
+                backend._initial_refresh_future = None
+                backend._initial_refresh_error = None
 
     def on_voltage(self, message):
         if math.isfinite(message.data):
@@ -924,6 +1000,7 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
                 'reason': 'Cancellation was not confirmed by a terminal Nav2 result within 3 seconds.',
                 'cancel_confirmed': False, 'phase': 'cancel_timeout',
             })
+        backend._refresh_initial_pose()
         if backend._discovery_at is None or time.monotonic() - backend._discovery_at >= 0.50:
             names = {'wheeltec_robot', 'turn_on_robot', 'wheeltec_robot_node', 'base_serial',
                      'ekf_filter_node', 'carto_ekf_filter_node', 'slam_toolbox', 'amcl',

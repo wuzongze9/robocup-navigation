@@ -1,4 +1,4 @@
-# robocup_navigation 0.4.1
+# robocup_navigation 0.4.2
 
 WHEELTEC ROS 2 Humble 导航操作台：中文网页、SLAM/AMCL/Nav2接入、带朝向航点、有限目标序列、键盘/按住遥控、速度守护和深度辅助避障。
 
