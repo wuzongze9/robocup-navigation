@@ -20,7 +20,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_navigation*.py'
       - name: Browser logic regressions
         run: node --test tests/test_navigation_keyboard.cjs tests/test_navigation_speed.cjs tests/test_navigation_scan.cjs
-      - name: Lidar scan-index boundary test
+      - name: Lidar angular-grid and index boundary test
         run: |
           g++ -std=c++14 -fsanitize=address,undefined -fno-omit-frame-pointer -I robot_ws/src/lslidar_driver/include tests/lidar_scan_index.cpp -o /tmp/lidar_scan_index_test
           /tmp/lidar_scan_index_test

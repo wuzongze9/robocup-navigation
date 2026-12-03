@@ -1,5 +1,6 @@
 #include <array>
 #include "lslidar_driver/safe_scan_index.h"
+#include "lslidar_driver/fixed_scan_grid.h"
 /*
  * This file is part of lslidar driver.
  *
@@ -990,7 +991,7 @@ namespace lslidar_driver
 					float scan_time;
 					const int count_num = this->getScan(points, start_time, scan_time);
 					if (count_num < 2) { wait_for_wake = true; continue; }
-					const int scan_num = count_num;
+					const int scan_num = lidar_name == "N10_P" ? kN10PScanBins : count_num;
 					scan->header.frame_id = frame_id;
 					if (use_gps_ts)
 					{
@@ -1002,8 +1003,8 @@ namespace lslidar_driver
 					}
 
 					scan->angle_min = 0;
-					scan->angle_max = 2 * M_PI;
-					scan->angle_increment = 2 * M_PI / (double)(count_num);
+					scan->angle_increment = 2 * M_PI / (double)(scan_num);
+					scan->angle_max = (scan_num - 1) * scan->angle_increment;
 					scan->range_min = min_range;
 					scan->range_max = max_range;
 					scan->ranges.reserve(scan_num);
@@ -1013,48 +1014,20 @@ namespace lslidar_driver
 					// scan->scan_time = scan_time;
 					// scan->time_increment = scan_time / (double)(count_num);
 
-					for (int k = 0; k < scan_num; k++)
-					{
-						scan->ranges[k] = std::numeric_limits<float>::infinity();
-						scan->intensities[k] = 0;
+					// Re-bin by physical angle. Variable sweep count must not change geometry.
+					for (int i = 0; i < count_num; ++i) {
+						insert_nearest_return(scan->ranges, scan->intensities, points[i].degree,
+						    points[i].range, points[i].intensity, min_range, max_range);
 					}
-
-					for (int i = 0; i < count_num; i++)
-					{
-						int point_idx = safe_scan_index(points[i].degree, count_num);
-						if (point_idx < 0) continue;
-						if (points[i].range == 0.0)
-						{
-							scan->ranges[point_idx] = std::numeric_limits<float>::infinity();
-							scan->intensities[point_idx] = 0;
-						}
-						else
-						{
-							double dist = points[i].range;
-							scan->ranges[point_idx] = (float)dist;
-							scan->intensities[point_idx] = points[i].intensity;
-						}
-						if(truncated_mode_){
-							int len=sizeof(scan_crop_max) / sizeof(scan_crop_max[0]) ;
-							for(int j=0;j<len;++j){
-								if((point_idx>=(scan_crop_min[j]*count_num / 360)) && (point_idx<=(scan_crop_max[j]*count_num / 360))){
-									scan->ranges[point_idx] = std::numeric_limits<float>::infinity();
-									scan->intensities[point_idx] = 0;
-									}
+					if (truncated_mode_) {
+						for (int k = 0; k < scan_num; ++k) {
+							for (unsigned int j = 0; j < sizeof(scan_crop_max)/sizeof(scan_crop_max[0]); ++j) {
+								if (k >= scan_crop_min[j]*scan_num/360 && k <= scan_crop_max[j]*scan_num/360) {
+									scan->ranges[k] = std::numeric_limits<float>::infinity();
+									scan->intensities[k] = 0;
 								}
 							}
-						/*
-						if (points[i + 3000].range == 0.0)
-						{
-							scan->ranges[point_idx + count_num] = std::numeric_limits<float>::infinity();
-							scan->intensities[point_idx + count_num] = 0;
 						}
-						else
-						{
-							double dist = points[i+3000].range;
-							scan->ranges[point_idx + count_num] = (float)dist;
-							scan->intensities[point_idx + count_num] = points[i + 3000].intensity;
-						}*/
 					}
 					scan_pub->publish(std::move(scan));
 				}

@@ -37,11 +37,39 @@ class ManualSpeedApiTests(unittest.TestCase):
         self.app.robot_mode='mapping';self.app.backend.set_robot_mode('mapping');self.app.set_motion(True)
         self.lease=self.app.command('/api/control/claim',{});self.app.mode='ros'
     def tearDown(self):self.app.close();self.directory.cleanup()
+    def test_manual_rejections_explain_the_health_sample_and_throttle_identical_events(self):
+        guard = {'sequence': 27, 'reason': 'depth_not_ready', 'depth_required': True}
+        cases = [
+            ({'connected': False}, 'bridge_disconnected', 'ROS'),
+            ({'guard_age': None}, 'guard_missing', '尚未收到'),
+            ({'guard_age': 0.65}, 'guard_stale', '0.65'),
+            ({'guard_age': 0.05}, 'guard_not_ready', 'depth_not_ready'),
+        ]
+        for overrides, cause, message in cases:
+            state = {**health(), 'guard_ready': False, 'guard': guard, **overrides}
+            with self.subTest(cause=cause), patch.object(self.app, 'health', return_value=state):
+                for _ in range(2):
+                    with self.assertRaisesRegex(RequestError, message):
+                        self.app.command('/api/teleop', {**self.lease, 'x': 0.1})
+                events = [e for e in self.app.events if e['type'] == 'manual_control_blocked' and e['cause'] == cause]
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0]['guard_sequence'], 27)
+                self.assertEqual(events[0]['guard_age'], state['guard_age'])
+                self.assertEqual(self.app.backend.velocity, (0.0, 0.0, 0.0))
+
     def test_new_range_is_accepted_only_with_fresh_matching_guard(self):
+        self.app.robot_mode='navigation'
         with patch.object(self.app,'health',return_value=health()):
             self.app.command('/api/teleop',{**self.lease,'x':.4,'yaw':.8})
             self.assertEqual(self.app.backend.velocity,(.4,0,.8))
             with self.assertRaises(RequestError):self.app.command('/api/teleop',{**self.lease,'x':.41})
+            self.assertEqual(self.app.backend.control_mode,'idle')
+    def test_mapping_caps_are_enforced_in_api_and_reported_to_browser(self):
+        with patch.object(self.app,'health',return_value=health()):
+            self.assertEqual(self.app.snapshot()['manual_speed']['limits']['yaw'],.35)
+            self.app.command('/api/teleop',{**self.lease,'x':.25,'yaw':.35})
+            self.assertEqual(self.app.backend.velocity,(.25,0,.35))
+            with self.assertRaises(RequestError):self.app.command('/api/teleop',{**self.lease,'yaw':.36})
             self.assertEqual(self.app.backend.control_mode,'idle')
     def test_legacy_and_lower_guard_limits_cannot_be_bypassed(self):
         for limit in [.15,.08]:

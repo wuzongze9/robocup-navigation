@@ -5,7 +5,7 @@ package_name = "robocup_navigation"
 
 setup(
     name=package_name,
-    version="0.4.2",
+    version="0.4.4",
     packages=find_packages(),
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
@@ -20,6 +20,7 @@ setup(
     license="Apache-2.0",
     entry_points={"console_scripts": [
         "navigation_console = robocup_navigation.server:main",
+        "mapping_scan_gate = robocup_navigation.mapping_gate:main",
         "depth_floor_calibrate = robocup_navigation.depth_calibrate:main",
         "depth_obstacle_filter = robocup_navigation.depth_node:main",
         "velocity_guard = robocup_navigation.guard:main",

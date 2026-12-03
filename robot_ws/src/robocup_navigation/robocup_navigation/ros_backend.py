@@ -6,6 +6,7 @@ can import it for offline use; ``start`` reports missing ROS dependencies.
 
 from __future__ import annotations
 
+from array import array
 import copy
 from dataclasses import dataclass, field
 import hashlib
@@ -22,7 +23,7 @@ try:
     from rclpy.action import ActionClient
     from rclpy.context import Context
     from rclpy.duration import Duration
-    from rclpy.executors import MultiThreadedExecutor
+    from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
     from rclpy.time import Time
@@ -46,10 +47,27 @@ else:
 
 from .scan_view import (SCAN_MAX_AGE, is_stationary, rounded, scan_points,
                         transform)
+from .teleop_policy import GUARD_STATUS_MAX_AGE
 
 
 class RosUnavailableError(RuntimeError):
     """The live backend requires a sourced ROS 2 Humble installation."""
+
+
+# Index by the raw octet of a ROS int8. Keep the original digest encoding
+# (unknown=-1 -> 0, occupancy 0..100 -> 1..101). Each unused octet maps
+# to a sentinel outside that encoding.
+_MAP_DIGEST_TABLE = bytes(range(1, 102)) + bytes([255]) * 154 + bytes([0])
+
+
+def _map_digest_cells(cells):
+    if isinstance(cells, array) and cells.typecode == 'b':
+        encoded = cells.tobytes().translate(_MAP_DIGEST_TABLE)
+        return None if b'\xff' in encoded else encoded
+    # Non-ROS adapters and tests may supply ordinary sequences.
+    if any(value < -1 or value > 100 for value in cells):
+        return None
+    return bytes(value + 1 for value in cells)
 
 
 def _yaw(quaternion):
@@ -88,7 +106,7 @@ class RosBackend:
     SCAN_MAX_AGE = 1.0
     ODOM_MAX_AGE = 1.0
     TF_MAX_AGE = 1.0
-    GUARD_MAX_AGE = 0.50
+    GUARD_MAX_AGE = GUARD_STATUS_MAX_AGE
     CANCEL_TIMEOUT = 3.0
     INITIAL_REFRESH_ATTEMPTS = 3
     INITIAL_REFRESH_DELAY = 0.25
@@ -160,7 +178,9 @@ class RosBackend:
             self._context = context
             try:
                 self._node = _BackendNode(self, context)
-                self._executor = MultiThreadedExecutor(num_threads=3, context=context)
+                # ROS callbacks are nonblocking. Serial dispatch avoids thread-pool
+                # contention with the Python map/scan callbacks and TF listener.
+                self._executor = SingleThreadedExecutor(context=context)
                 self._executor.add_node(self._node)
                 self._started = True
                 self._started_at = time.monotonic()
@@ -877,10 +897,11 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
 
     def on_map(self, message):
         width, height = int(message.info.width), int(message.info.height)
-        if (width <= 0 or height <= 0 or len(message.data) != width * height
-                or not math.isfinite(message.info.resolution) or message.info.resolution <= 0
-                or message.header.frame_id != 'map'
-                or any(value < -1 or value > 100 for value in message.data)):
+        valid_metadata = (width > 0 and height > 0 and len(message.data) == width * height
+                          and math.isfinite(message.info.resolution) and message.info.resolution > 0
+                          and message.header.frame_id == 'map')
+        encoded = _map_digest_cells(message.data) if valid_metadata else None
+        if encoded is None:
             with self.backend._lock:
                 self.backend._map = None
                 self.backend._map_key = None
@@ -891,7 +912,8 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
                 'origin': {'x': float(message.info.origin.position.x),
                            'y': float(message.info.origin.position.y),
                            'yaw': _yaw(message.info.origin.orientation)},
-                'data': list(message.data), 'frame_id': message.header.frame_id}
+                'data': message.data[:] if isinstance(message.data, array) else list(message.data),
+                'frame_id': message.header.frame_id}
         if not all(math.isfinite(value) for value in data['origin'].values()):
             return
         # A map-server reload is a new epoch even when pixels are unchanged.
@@ -901,7 +923,7 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
         identity['load_time'] = [message.info.map_load_time.sec,
                                  message.info.map_load_time.nanosec]
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode('utf-8'))
-        digest.update(bytes(value + 1 for value in message.data))
+        digest.update(encoded)
         map_key = digest.hexdigest()
         with self.backend._lock:
             if map_key != self.backend._map_key:

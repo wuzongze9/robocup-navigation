@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <package format="2">
   <name>lslidar_driver</name>
-  <version>1.2.1</version>
-  <description>ROS device driver for Leishen lidar. RoboCup overlay: packet ownership, snapshot count and scan-index bounds fixes.</description>
+  <version>1.2.2</version>
+  <description>ROS device driver for Leishen lidar. RoboCup overlay: packet ownership, snapshot count, scan-index bounds and fixed angular-grid fixes.</description>
   <maintainer email="shaohuashu@lslidar.com">Nick Shu</maintainer>
   <author>Nick Shu</author>
   <license>GNU General Public License V3.0</license>

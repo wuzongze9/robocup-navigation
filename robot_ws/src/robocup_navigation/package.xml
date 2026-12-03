@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>robocup_navigation</name>
-  <version>0.4.2</version>
+  <version>0.4.4</version>
   <description>Local navigation console and competition task integration for WHEELTEC Humble.</description>
   <maintainer email="maintainer@example.invalid">RoboCup Team</maintainer>
   <license>Apache-2.0</license>

@@ -27,4 +27,38 @@ class MapSnapshotTests(unittest.TestCase):
     self.assertTrue(done.wait(.5),'map snapshot blocked the guard callback')
    finally:release.set();t.join(2)
    writer.join(2);self.assertEqual(b._guard_received,123.)
+class MapCallbackTests(unittest.TestCase):
+    def test_signed_octets_keep_the_original_map_key_and_snapshot(self):
+        from array import array
+        from types import SimpleNamespace as Obj
+        from robocup_navigation.ros_backend import _BackendNode
+        import hashlib
+        import json
+
+        stamp = Obj(sec=9, nanosec=123)
+        origin = Obj(position=Obj(x=2.0, y=3.0), orientation=Obj(x=0, y=0, z=0, w=1))
+        cells = list(range(-1, 101))
+        info = Obj(width=len(cells), height=1, resolution=0.05, origin=origin, map_load_time=stamp)
+        metadata = {'width': len(cells), 'height': 1, 'resolution': 0.05, 'frame_id': 'map',
+                    'origin': {'x': 2.0, 'y': 3.0, 'yaw': 0.0}, 'load_time': [9, 123]}
+        expected = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode())
+        expected.update(bytes(v + 1 for v in cells))
+        for source in (array('b', cells), list(cells)):
+            backend = RosBackend('.')
+            msg = Obj(info=info, header=Obj(frame_id='map', stamp=stamp), data=source)
+            _BackendNode.on_map(Obj(backend=backend), msg)
+            self.assertEqual(backend._map_key, expected.hexdigest())
+            source[0] = 100
+            self.assertEqual(backend.get_map()['data'], cells)
+
+    def test_unknown_is_allowed_but_all_other_invalid_octets_are_rejected(self):
+        from array import array
+        from robocup_navigation.ros_backend import _map_digest_cells
+
+        for cell in range(-128, 128):
+            expected = bytes([cell + 1]) if -1 <= cell <= 100 else None
+            for source in (array('b', [cell]), [cell]):
+                self.assertEqual(_map_digest_cells(source), expected)
+
+
 if __name__=='__main__':unittest.main()

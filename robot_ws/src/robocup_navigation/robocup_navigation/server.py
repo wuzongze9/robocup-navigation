@@ -18,7 +18,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import uuid
 
-from .teleop_policy import manual_speed_profile
+from .teleop_policy import GUARD_STATUS_MAX_AGE, manual_speed_profile
 from .core import TaskEngine
 from .maps import MapStore
 from .demo_backend import DemoBackend, demo_grid
@@ -67,6 +67,7 @@ class ConsoleApp:
         self.active_map_id = None
         self.owner = None
         self.owner_token = None
+        self._manual_health_logged_at = {}
         self.owner_updated = 0.0
         self.manual_updated = 0.0
         self.closed = threading.Event()
@@ -184,6 +185,18 @@ class ConsoleApp:
         return bool(health.get("cancel_unconfirmed") or
                     (isinstance(fault, dict) and fault.get("requires_mode_restart")))
 
+    @staticmethod
+    def _guard_failure(health):
+        if not health.get("connected"):
+            return "bridge_disconnected", "操作台与车端 ROS 的连接未就绪"
+        age = health.get("guard_age")
+        if age is None:
+            return "guard_missing", "操作台尚未收到速度守护状态"
+        if age > GUARD_STATUS_MAX_AGE:
+            return "guard_stale", f"速度守护状态已 {age:.2f} 秒未更新（上限 {GUARD_STATUS_MAX_AGE:.2f} 秒）"
+        reason = (health.get("guard") or {}).get("reason") or "未提供原因"
+        return "guard_not_ready", f"速度守护报告未就绪（{reason}）"
+
     def _motion_control_locked(self, health=None, task=None):
         if self.closed.is_set():
             reason = "操作台正在关闭"
@@ -203,7 +216,7 @@ class ConsoleApp:
             elif health.get("depth_required") and not health.get("depth_ready"):
                 reason = "深度避障未就绪：" + str((health.get("depth_status") or {}).get("reason") or "等待深度数据与安装校准")
             elif not health.get("connected") or not health.get("guard_ready"):
-                reason = "车端连接或速度守护尚未就绪"
+                _, reason = self._guard_failure(health)
             elif self.mode != "demo" and self._stationary_feedback(health) is not True:
                 reason = "等待新鲜的里程计归零反馈，再启用运动"
             else:
@@ -261,7 +274,18 @@ class ConsoleApp:
         if self._has_motion_fault(health):
             raise RequestError("上次导航取消未确认，请先重新进入工作模式再操作", 409)
         if not health.get("connected") or not health.get("guard_ready"):
-            raise RequestError("车端连接或速度守护尚未就绪", 409)
+            cause, reason = self._guard_failure(health)
+            if not navigation:
+                now = time.monotonic()
+                last = self._manual_health_logged_at.get(cause)
+                if last is None or now - last >= 5.0:
+                    self._manual_health_logged_at[cause] = now
+                    guard = health.get("guard") or {}
+                    self.event("manual_control_blocked", reason, cause=cause, mode=self.robot_mode,
+                               guard_age=health.get("guard_age"), guard_sequence=guard.get("sequence"),
+                               guard_reason=guard.get("reason"), guard_depth_required=guard.get("depth_required"),
+                               executor_error=(health.get("health_detail") or {}).get("executor_error"))
+            raise RequestError(reason, 409)
         if health.get("depth_required") and not health.get("depth_ready"):
             raise RequestError("深度避障未就绪，请检查相机、TF及安装校准", 409)
         if navigation and (not health.get("localization_ready") or not health.get("action_ready")):
@@ -326,7 +350,7 @@ class ConsoleApp:
                     "depth_navigation": self.depth_navigation,
                     "scan_epoch": "%s-%d" % (self.session_id, self.scan_epoch_counter),
                     "motion_control": self._motion_control_locked(health, task),
-                    "manual_speed": manual_speed_profile(health, demo=self.mode == "demo"),
+                    "manual_speed": manual_speed_profile(health, demo=self.mode == "demo", mapping=self.robot_mode == "mapping"),
                     "active_map_id": self.active_map_id,
                     "health": health, "pose": health.get("pose"), "path": health.get("path", []),
                     "task": task, "control": control, "events": events,
@@ -545,11 +569,11 @@ class ConsoleApp:
                     self.owner = self.owner_token = None
                     self.backend.set_control_mode("idle")
                     return {"released": True}
-                self._motion_ready(navigation=False)
+                health = self._motion_ready(navigation=False)
                 if self.robot_mode not in ("mapping", "navigation") or self.task.snapshot()["state"] in ("running", "canceling"):
                     raise RequestError("当前状态不允许手动遥控", 409)
                 values = [finite(data.get(key, 0), key) for key in ("x", "y", "yaw")]
-                profile = manual_speed_profile(self.health(), demo=self.mode == "demo")
+                profile = manual_speed_profile(health, demo=self.mode == "demo", mapping=self.robot_mode == "mapping")
                 if any(values):
                     if not profile["available"]:
                         self._idle_best_effort()
@@ -621,7 +645,7 @@ class ConsoleHTTPServer(ThreadingHTTPServer):
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
-    server_version = "RoboCupConsole/0.4.2"
+    server_version = "RoboCupConsole/0.4.4"
 
     def log_message(self, format, *args):
         # Never log query strings, authentication headers, or request bodies.
