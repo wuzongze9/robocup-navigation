@@ -68,4 +68,4 @@ ros2 run robocup_navigation navigation_console --mode ros --allow-local-access -
 
 地图回调将 ROS int8 数组转换和校验移到字节处理，地图身份摘要保持兼容。ROS 适配器使用单线程执行器。守护状态过期阈值为0.5秒，非零手动速度租约为0.3秒。遥控拒绝原因会进入最近运行记录。
 
-安装包升级完成后刷新浏览器，进入建图，再由车旁操作员启用运动测试。已完成静止网页负载检查，持续行驶验收待复测。车端升级备份位于 /home/wheeltec/robocup_ws/.deploy/console_upgrade_20261203T045154Z/backup，版本0.4.4，激光覆盖包1.2.2。
+安装包升级完成后刷新浏览器，进入建图，再由车旁操作员启用运动测试。已完成静止网页负载检查和45秒实车遥控状态采样，持续长时间绕场仍待验收。车端升级备份位于 /home/wheeltec/robocup_ws/.deploy/console_upgrade_20261203T045154Z/backup，版本0.4.4，激光覆盖包1.2.2。
