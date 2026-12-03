@@ -3,7 +3,7 @@ import math
 
 MANUAL_LIMITS = {"x": 0.40, "y": 0.10, "yaw": 0.80}
 MANUAL_DEFAULTS = {"linear": 0.20, "angular": 0.50}
-NAV_LIMITS = {"x": 0.15, "y": 0.10, "yaw": 0.40}
+NAV_LIMITS = {"x": 0.20, "y": 0.10, "yaw": 0.40}
 AXES = ("x", "y", "yaw")
 GUARD_STATUS_MAX_AGE = 0.50
 

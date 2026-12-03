@@ -37,7 +37,7 @@ class VelocityGuard(Node if _ROS_AVAILABLE else object):
             'mode_timeout': 0.50,
             'nav_timeout': 0.35,
             'manual_timeout': 0.50,
-            'max_linear_x': 0.15,
+            'max_linear_x': 0.20,
             'max_linear_y': 0.10,
             'max_angular_z': 0.40,
             'manual_max_linear_x': 0.40,

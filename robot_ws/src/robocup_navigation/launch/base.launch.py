@@ -32,7 +32,7 @@ def _stop_base_on_process_exit(event, context):
 def generate_launch_description():
     vendor = get_package_share_directory('turn_on_wheeltec_robot')
     arguments = [DeclareLaunchArgument(name, default_value=value) for name, value in (
-        ('max_linear_x', '0.15'), ('max_linear_y', '0.10'), ('max_angular_z', '0.40'),
+        ('max_linear_x', '0.20'), ('max_linear_y', '0.10'), ('max_angular_z', '0.40'),
         ('manual_max_linear_x', '0.40'), ('manual_max_linear_y', '0.10'), ('manual_max_angular_z', '0.80'))]
     shared_base = GroupAction(actions=[
         SetRemap(src='cmd_vel', dst='/robocup/base_cmd_vel'),

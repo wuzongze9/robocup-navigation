@@ -100,8 +100,8 @@ controller_server:
       vx_std: 0.2
       vy_std: 0.2
       wz_std: 0.4
-      vx_max: 0.15
-      vx_min: -0.15
+      vx_max: 0.2
+      vx_min: -0.2
       vy_max: 0.1
       wz_max: 0.4
       ax_max: 1.5

@@ -76,3 +76,8 @@ ros2 run robocup_navigation navigation_console --mode ros --allow-local-access -
 普通导航入口默认采用本包config/nav2_competition.yaml，基于当日车端厂家参数，包含显式behavior_server坐标系配置。深度导航继续使用config/nav2_depth.yaml。两者统一500ms动作应答超时、10Hz控制周期、0.1s预测步长、28步和1000条候选轨迹，预测速度范围与速度守护的导航上限一致。
 
 安装后检查/controller_server的controller_frequency与FollowPath.model_dt、/bt_navigator的default_server_timeout、/behavior_server的global_frame。重新进入导航并设置初始位姿，再由车旁人员启动多点任务验证。安装动作本身不发送导航目标。
+
+
+## 0.4.6 导航速度
+
+导航前后速度上限为0.20m/s，两种Nav2配置与共享底盘速度守护配置同步。运行时可在/robocup/guard_status的mode_limits.nav.x与/controller_server的FollowPath.vx_max核对。实际速度随路径、转向和障碍物变化。
