@@ -8,7 +8,7 @@
 - 新增由车端实际厂家参数形成的nav2_competition.yaml，普通导航默认采用此文件，显式设置behavior_server.global_frame为odom_combined。深度导航也同步调整。
 - BT动作应答超时20ms调为500ms。控制频率20Hz调为10Hz，MPPI model_dt从0.05调为0.1，time_steps从56调为28，保持2.8秒预测时域；batch_size从2000调为1000。模型最大速度与守护nav上限一致，x±0.15、y0.10、yaw0.40，旋转对齐0.30rad/s。
 - 已增加两种入口配置一致性检查。Windows两次完整回归各有一个HTTP回环WinError10053，失败位置不同，配置检查与37项Node均通过。车端164项完整Linux回归已通过，0.4.5安装成功。首次车端检查因新增测试使用本机相对路径而回退，已改用package_root修正。
-- 用户已明确授权结束本轮任务、立即安装。证据为evidence/nav_stutter_20261203T051627Z.json及nav_vendor_original_2026-12-03.yaml。车端已读取确认10Hz、0.1秒、28步、1000轨迹、500ms及behavior_server.global_frame=odom_combined均生效。用户已开始重新定位后的多点复测。安装证据console_upgrade_20261203T052555Z，参数证据nav_parameters_0_4_5_2026-12-03.json。
+- 用户已明确授权结束本轮任务、立即安装。证据为evidence/nav_stutter_20261203T051627Z.json及nav_vendor_original_2026-12-03.yaml。车端已读取确认10Hz、0.1秒、28步、1000轨迹、500ms及behavior_server.global_frame=odom_combined均生效。重新定位后的35秒多点复测收到347条导航速度，最大间隔0.208秒，未超过0.35秒守护阈值；148次HTTP采样任务均running，守护无速度/模式超时。日志仍有10Hz控制循环迟到警告，需继续观察复杂场景。随后用户报告网页激光过期，车端激光年龄0.06~0.09秒、map TF正常，电脑12次接口请求均低于0.44秒，用户确认提示出现在电脑浏览器初始定位阶段，导航开始后已恢复。浏览器窗口工具因旧目录无效无法启动，未取得当时前端请求证据，暂不把该过期提示归因于雷达驱动。安装证据console_upgrade_20261203T052555Z，参数证据nav_parameters_0_4_5_2026-12-03.json。
 
 ## 0.4.4 建图 TF 与遥控回调修复
 
