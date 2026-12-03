@@ -1,6 +1,14 @@
 # 当前基线与验证范围
 
-日期：2026-12-03。导航操作台0.4.4，独立激光驱动覆盖包1.2.2。
+日期：2026-12-03。导航操作台0.4.5，独立激光驱动覆盖包1.2.2。
+
+## 0.4.5 多点导航走停修复
+
+- 现场导航日志反复出现动作服务器应答超时、清图、恢复等待、follow_path被取消，behavior_server的spin/backup因查找不存在的odom失败。实际厂家参数把behavior_server整节注释掉，普通导航回落到默认odom。
+- 新增由车端实际厂家参数形成的nav2_competition.yaml，普通导航默认采用此文件，显式设置behavior_server.global_frame为odom_combined。深度导航也同步调整。
+- BT动作应答超时20ms调为500ms。控制频率20Hz调为10Hz，MPPI model_dt从0.05调为0.1，time_steps从56调为28，保持2.8秒预测时域；batch_size从2000调为1000。模型最大速度与守护nav上限一致，x±0.15、y0.10、yaw0.40，旋转对齐0.30rad/s。
+- 已增加两种入口配置一致性检查。Windows两次完整回归各有一个HTTP回环WinError10053，失败位置不同，配置检查与37项Node均通过。车端164项完整Linux回归已通过，0.4.5安装成功。首次车端检查因新增测试使用本机相对路径而回退，已改用package_root修正。
+- 用户已明确授权结束本轮任务、立即安装。证据为evidence/nav_stutter_20261203T051627Z.json及nav_vendor_original_2026-12-03.yaml。车端已读取确认10Hz、0.1秒、28步、1000轨迹、500ms及behavior_server.global_frame=odom_combined均生效。用户已开始重新定位后的多点复测。安装证据console_upgrade_20261203T052555Z，参数证据nav_parameters_0_4_5_2026-12-03.json。
 
 ## 0.4.4 建图 TF 与遥控回调修复
 

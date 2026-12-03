@@ -69,3 +69,10 @@ ros2 run robocup_navigation navigation_console --mode ros --allow-local-access -
 地图回调将 ROS int8 数组转换和校验移到字节处理，地图身份摘要保持兼容。ROS 适配器使用单线程执行器。守护状态过期阈值为0.5秒，非零手动速度租约为0.3秒。遥控拒绝原因会进入最近运行记录。
 
 安装包升级完成后刷新浏览器，进入建图，再由车旁操作员启用运动测试。已完成静止网页负载检查和45秒实车遥控状态采样，持续长时间绕场仍待验收。车端升级备份位于 /home/wheeltec/robocup_ws/.deploy/console_upgrade_20261203T045154Z/backup，版本0.4.4，激光覆盖包1.2.2。
+
+
+## 0.4.5 普通与深度导航参数
+
+普通导航入口默认采用本包config/nav2_competition.yaml，基于当日车端厂家参数，包含显式behavior_server坐标系配置。深度导航继续使用config/nav2_depth.yaml。两者统一500ms动作应答超时、10Hz控制周期、0.1s预测步长、28步和1000条候选轨迹，预测速度范围与速度守护的导航上限一致。
+
+安装后检查/controller_server的controller_frequency与FollowPath.model_dt、/bt_navigator的default_server_timeout、/behavior_server的global_frame。重新进入导航并设置初始位姿，再由车旁人员启动多点任务验证。安装动作本身不发送导航目标。

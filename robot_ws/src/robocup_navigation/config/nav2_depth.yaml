@@ -58,7 +58,7 @@ bt_navigator:
     robot_base_frame: base_footprint
     odom_topic: /odom_combined
     bt_loop_duration: 10
-    default_server_timeout: 20
+    default_server_timeout: 500
     error_code_names:
     - compute_path_error_code
     - follow_path_error_code
@@ -68,7 +68,7 @@ bt_navigator_rclcpp_node:
 controller_server:
   ros__parameters:
     use_sim_time: false
-    controller_frequency: 20.0
+    controller_frequency: 10.0
     odom_topic: /odom_combined
     failure_tolerance: 0.3
     progress_checker_plugin: progress_checker
@@ -90,20 +90,20 @@ controller_server:
       primary_controller: nav2_mppi_controller::MPPIController
       angular_dist_threshold: 0.785
       forward_sampling_distance: 0.5
-      rotate_to_heading_angular_vel: 1.8
+      rotate_to_heading_angular_vel: 0.3
       max_angular_accel: 3.2
       simulate_ahead_time: 1.0
       rotate_to_goal_heading: true
-      time_steps: 56
-      model_dt: 0.05
-      batch_size: 2000
+      time_steps: 28
+      model_dt: 0.1
+      batch_size: 1000
       vx_std: 0.2
       vy_std: 0.2
       wz_std: 0.4
-      vx_max: 0.5
-      vx_min: -0.5
-      vy_max: 0.5
-      wz_max: 2.0
+      vx_max: 0.15
+      vx_min: -0.15
+      vy_max: 0.1
+      wz_max: 0.4
       ax_max: 1.5
       ax_min: -1.5
       ay_max: 0.0
@@ -365,6 +365,7 @@ waypoint_follower:
       plugin: nav2_waypoint_follower::WaitAtWaypoint
       enabled: true
       waypoint_pause_duration: 200
+    use_sim_time: false
 behavior_server:
   ros__parameters:
     use_sim_time: false

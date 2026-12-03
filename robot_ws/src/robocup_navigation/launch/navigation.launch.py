@@ -12,7 +12,8 @@ from launch_ros.actions import SetRemap
 
 def generate_launch_description():
     vendor = get_package_share_directory('wheeltec_nav2')
-    default_params = os.path.join(vendor, 'param', 'wheeltec_params', 'param_mini_mec.yaml')
+    own = get_package_share_directory('robocup_navigation')
+    default_params = os.path.join(own, 'config', 'nav2_competition.yaml')
     return LaunchDescription([
         DeclareLaunchArgument('map', description='Absolute path to the selected map YAML'),
         DeclareLaunchArgument('params', default_value=default_params),

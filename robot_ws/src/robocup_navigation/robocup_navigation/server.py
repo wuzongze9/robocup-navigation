@@ -645,7 +645,7 @@ class ConsoleHTTPServer(ThreadingHTTPServer):
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
-    server_version = "RoboCupConsole/0.4.4"
+    server_version = "RoboCupConsole/0.4.5"
 
     def log_message(self, format, *args):
         # Never log query strings, authentication headers, or request bodies.

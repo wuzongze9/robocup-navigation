@@ -2,7 +2,7 @@
 
 基于 WHEELTEC RDK X5、ROS 2 Humble 的比赛导航集成项目。复用厂家底盘、SLAM Toolbox、AMCL 和 Nav2，提供中文网页建图、键盘/手机遥控、航点与路线管理，以及深度相机辅助避障。
 
-当前基线：`robocup_navigation 0.4.4`、`lslidar_driver 1.2.2`。源码包含软件检查和部分实车验证；完整比赛场景、移动人群与悬空障碍仍需现场验收。具体范围见 [当前验证状态](docs/CURRENT_STATE.md)。
+当前基线：`robocup_navigation 0.4.5`、`lslidar_driver 1.2.2`。源码包含软件检查和部分实车验证；完整比赛场景、移动人群与悬空障碍仍需现场验收。具体范围见 [当前验证状态](docs/CURRENT_STATE.md)。
 
 ## 目录
 
