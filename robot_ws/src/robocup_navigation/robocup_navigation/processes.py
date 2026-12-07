@@ -26,6 +26,7 @@ def package_root() -> Path:
 class ProcessManager:
     def __init__(self, data_dir: Path, demo: bool = False):
         self.depth_enabled = False
+        self.search_enabled = False
         self.demo = demo
         self.directory = Path(data_dir) / "logs" / "launch"
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -131,11 +132,16 @@ class ProcessManager:
         with self.lock:
             if self.demo:
                 return
+            self._stop("search")
             self._stop("mapping")
             self._stop("navigation")
             self._stop("depth")
             if mode == "idle":
                 return
+            if self.search_enabled:
+                device="/dev/Astra_Gemini"
+                if shutil.which("fuser") and subprocess.run(["fuser",device],capture_output=True).returncode==0:
+                    raise RuntimeError("RGB相机被其他进程占用，请先结束旧识别采集再准备寻物")
             self._start("base", "base.launch.py")
             if mode == "mapping":
                 self._start("mapping", "mapping.launch.py")
@@ -144,9 +150,12 @@ class ProcessManager:
                     raise ValueError("请先选择已保存地图")
                 arguments = ["map:=" + str(map_yaml)]
                 if self.depth_enabled:
-                    self._start("depth", "depth_perception.launch.py")
+                    self._start("depth", "depth_perception.launch.py",
+                                ["search_rgb:=" + str(self.search_enabled).lower()])
                     arguments.append("params:=" + str(package_root() / "config" / "nav2_depth.yaml"))
                 self._start("navigation", "navigation.launch.py", arguments)
+                if self.search_enabled:
+                    self._start("search", "search_vision.launch.py")
             else:
                 raise ValueError("未知模式")
 
@@ -161,7 +170,7 @@ class ProcessManager:
     def close(self):
         with self.lock:
             errors = []
-            for name in ("mapping", "navigation", "depth", "base"):
+            for name in ("search", "mapping", "navigation", "depth", "base"):
                 try:
                     self._stop(name)
                 except Exception as exc:

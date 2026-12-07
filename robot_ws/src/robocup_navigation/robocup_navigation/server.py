@@ -20,6 +20,7 @@ import uuid
 
 from .teleop_policy import GUARD_STATUS_MAX_AGE, manual_speed_profile
 from .core import TaskEngine
+from .search import SearchSession
 from .maps import MapStore
 from .demo_backend import DemoBackend, demo_grid
 from .processes import ProcessManager, package_root
@@ -103,7 +104,8 @@ class ConsoleApp:
             self.backend.select_grid(self.store.get_grid(self.active_map_id))
         self.processes = ProcessManager(self.directory, demo=mode == "demo")
         self.processes.depth_enabled = self.depth_navigation
-        self.task = TaskEngine(self._send_goal, self.backend.cancel_goal, event_callback=self._task_event)
+        self.search = SearchSession()
+        self.task = TaskEngine(self._send_goal, self._cancel_goal, event_callback=self._task_event)
         self.backend.start()
         self.monitor = threading.Thread(target=self._monitor, daemon=True)
         self.monitor.start()
@@ -138,7 +140,9 @@ class ConsoleApp:
     def health(self):
         result = dict(self.backend.snapshot())
         result["depth_required"] = self.depth_navigation and self.robot_mode == "navigation"
-        if self.mode == "demo":result["depth_ready"] = True
+        if self.mode == "demo":
+            result["depth_ready"] = True
+            result["vision_ready"] = True
         result["localization_ready"] = bool(
             result.get("localization_ready") and self.robot_mode == "navigation"
             and self.initial_pose_map_id == self.active_map_id
@@ -259,6 +263,7 @@ class ConsoleApp:
                 self.task.stop()
             except Exception as error:
                 errors.append("取消任务：" + str(error))
+            self.search.stop(reason="运动已关闭")
             self.event("motion_disabled", "已关闭运动许可，建图模式及地图保持", warnings=errors)
             result = {"motion_enabled": False, "motion_control": self._motion_control_locked()}
             if errors:
@@ -292,6 +297,140 @@ class ConsoleApp:
             raise RequestError("请先进入导航模式，设置当前地图的初始位姿并等待定位就绪", 409)
         return health
 
+    def search_frame(self):
+        value = self.backend.search_preview() if hasattr(self.backend,"search_preview") else None
+        if not value:
+            return {"image":None}
+        try:
+            age=(self._clock_ns()-value["stamp_ns"])/1e9
+            if (value.get("map_id")!=self.active_map_id or value.get("epoch")!=self.scan_epoch()
+                    or not 0<=age<=6):
+                return {"image":None}
+            return {**value,"age":age}
+        except (ValueError,KeyError,TypeError):
+            return {"image":None}
+
+    def _clock_ns(self):
+        return self.backend._now_ns() if hasattr(self.backend, "_now_ns") else time.time_ns()
+
+    def _cancel_goal(self):
+        if not self.search.cancel_observation():
+            self.backend.cancel_goal()
+
+    def _search_result(self, goal, callback, status, detail):
+        if str(status).lower() in ("succeeded", "success"):
+            self._idle_best_effort()
+            if goal.get("search_run")==self.search.run_id and self.search.observe(callback, goal, self._clock_ns()):
+                return
+            callback("CANCELED", {"reason":"search_no_longer_running"})
+            return
+        callback(status, detail)
+
+    def _search_finish(self, state, reason):
+        self._idle_best_effort()
+        if self.task.is_busy():
+            self.task.stop()
+        self.search.stop(state, reason)
+        result=self.search.snapshot()
+        from .maps import _atomic_json
+        path=self.directory/"search_runs"/(result["run_id"]+".json")
+        path.parent.mkdir(exist_ok=True)
+        _atomic_json(path, result)
+        if state in ("succeeded","partial") and hasattr(self.backend,"say_search"):
+            if state=="succeeded":
+                text="已找到全部指定物品，位置已分别报告。"
+            else:
+                missing=["%s%d件"%(t["name"],t["required"]-t["found"]) for t in result["targets"] if t["found"]<t["required"]]
+                text="本轮搜索结束。还未找到"+ "、".join(missing)+"。"
+            self.backend.say_search({"id":uuid.uuid4().hex,"run_id":result["run_id"],"text":text})
+        self.event("search_finished", reason, result=result)
+
+    def _search_tick(self):
+        if not self.search.active():
+            return
+        task=self.task.snapshot()
+        if task["state"]=="failed":
+            self._search_finish("failed", str(task.get("error") or "导航失败"))
+            return
+        if self.search.state!="running":
+            return
+        health=self.health()
+        if not health.get("vision_ready") and self.mode!="demo":
+            self.search.pause()
+            self._idle_best_effort()
+            if task["state"]=="running":
+                self.task.pause()
+            self.event("search_health_pause","寻物视觉状态异常，已暂停",
+                       detail=health.get("vision_status"))
+            return
+        batches=(self.backend.pop_object_detections()
+                 if hasattr(self.backend,"pop_object_detections") else [])
+        now=self._clock_ns()
+        for batch in batches:
+            for finding in self.search.ingest(batch, now):
+                self.event("object_confirmed",finding["text"],run_id=self.search.run_id,finding=finding)
+                if hasattr(self.backend,"say_search"):
+                    self.backend.say_search({"run_id":self.search.run_id,**finding})
+        if self.search.all_found():
+            self._search_finish("succeeded","已找到全部指定物品")
+            return
+        if task["state"]=="succeeded":
+            self._search_finish("partial","本轮观察路线已完成，请查看已找到和未找到目标")
+            return
+        self.search.tick_observation(now)
+
+    def _prepare_search(self):
+        with self.lock:
+            self._editable()
+            if not self.active_map_id:
+                raise RequestError("请先选择当前地图",409)
+            already = self.robot_mode=="navigation" and self.depth_navigation and self.processes.search_enabled
+            running={p["name"] for p in self.processes.snapshot() if p["running"]}
+            healthy=self.mode=="demo" or (self.health().get("vision_ready") and self.health().get("depth_ready"))
+            if already and healthy and (self.mode=="demo" or {"search","depth"}<=running):
+                return {"accepted":True,"robot_mode":"navigation","already_prepared":True}
+            self.set_motion(False)
+            self.depth_navigation=True
+            self.processes.depth_enabled=True
+            self.processes.search_enabled=True
+        return self.change_mode("navigation")
+
+    def _start_search(self, data):
+        with self.lock:
+            self._editable()
+            self._motion_ready()
+            if self.owner:
+                raise RequestError("请先释放手动控制",409)
+            if not self.depth_navigation or not self.processes.search_enabled:
+                raise RequestError("请先点击准备寻物，自动启用相机和深度避障",409)
+            if self.mode!="demo" and not self.health().get("vision_ready"):
+                raise RequestError("视觉或语音尚未就绪，请查看寻物状态",409)
+            map_id,points=self.selected_points(data)
+            vision=self.health().get("vision_status") or {}
+            fov=finite(vision.get("horizontal_fov_degrees") or 60.,"相机视野")
+            inference=finite(vision.get("inference_seconds") or 2.,"推理耗时")
+            if not 5<=fov<=179 or not 0<inference<=30:
+                raise RequestError("相机视野或推理耗时无效",409)
+            views=max(4,min(12,math.ceil(360./max(15.,fov*.75))))
+            capture=max(2.,min(12.,3*max(1./3.,inference)*1.2))
+            self.search.start(map_id,self.scan_epoch(),data.get("targets"),
+                              self.store.rooms(map_id),self._clock_ns())
+            goals=[]
+            for point in points:
+                for index in range(views):
+                    offset=index*2*math.pi/views
+                    goal={**point,"yaw":math.atan2(math.sin(point["yaw"]+offset),
+                                                 math.cos(point["yaw"]+offset)),
+                          "search_run":self.search.run_id,"capture_seconds":capture}
+                    goals.append(goal)
+            try:
+                self.task.start(map_id,goals)
+            except Exception:
+                self.search.stop("failed","寻物路线启动失败")
+                raise
+            self.event("search_started","多目标寻物已开始",search=self.search.snapshot())
+            return self.search.snapshot()
+
     def _send_goal(self, goal, callback):
         # Called with the task lock: never acquire the app lock here.
         with self.motion_lock:
@@ -300,7 +439,12 @@ class ConsoleApp:
                     raise RequestError("任务地图或运行模式已变化", 409)
                 self._motion_ready()
                 self.backend.set_control_mode("nav")
-                self.backend.send_goal(goal, callback)
+                result_callback=callback
+                if goal.get("search_run"):
+                    if self.mode!="demo" and not self.health().get("vision_ready"):
+                        raise RequestError("寻物视觉尚未就绪",409)
+                    result_callback=lambda status,detail=None:self._search_result(goal,callback,status,detail)
+                self.backend.send_goal(goal, result_callback)
             except Exception as exc:
                 self._idle_best_effort()
                 callback("REJECTED", {"message": str(exc)})
@@ -326,6 +470,7 @@ class ConsoleApp:
                         health = self.health()
                         if not health.get("localization_ready") or not health.get("guard_ready") or (health.get("depth_required") and not health.get("depth_ready")):
                             self._idle_best_effort()
+                            self.search.pause()
                             self.task.pause()
                             self.event("task_health_pause", "定位、传感器或速度守护状态异常，任务已请求暂停")
                         # Never grant permission from a sampled task state.
@@ -333,6 +478,7 @@ class ConsoleApp:
                         # grant it; pause/cancel cannot be undone by this loop.
                     elif not manual:
                         self.backend.set_control_mode("idle")
+                    self._search_tick()
             except Exception as exc:
                 self.mode_error = "控制监测异常：" + str(exc)
                 self._idle_best_effort()
@@ -348,6 +494,8 @@ class ConsoleApp:
             return {"mode": self.mode, "robot_mode": self.robot_mode,
                     "motion_enabled": self.motion_enabled,
                     "depth_navigation": self.depth_navigation,
+                    "search": self.search.snapshot(),
+                    "search_rooms": self.store.rooms(self.active_map_id) if self.active_map_id else [],
                     "scan_epoch": "%s-%d" % (self.session_id, self.scan_epoch_counter),
                     "motion_control": self._motion_control_locked(health, task),
                     "manual_speed": manual_speed_profile(health, demo=self.mode == "demo", mapping=self.robot_mode == "mapping"),
@@ -368,6 +516,8 @@ class ConsoleApp:
     def _editable(self):
         if self.task.snapshot()["state"] in ("running", "canceling", "paused"):
             raise RequestError("任务尚未结束，请先停止任务再编辑地图或点位", 409)
+        if self.search.active():
+            raise RequestError("请先结束当前寻物任务",409)
         if self.robot_mode == "transition":
             raise RequestError("模式切换中，请稍后操作", 409)
 
@@ -441,6 +591,18 @@ class ConsoleApp:
     def command(self, path, data):
         if not isinstance(data, dict):
             raise RequestError("请求必须为JSON对象")
+        if path == "/api/search/prepare":
+            return self._prepare_search()
+        if path == "/api/search/start":
+            return self._start_search(data)
+        if path == "/api/rooms":
+            with self.lock:
+                self._editable()
+                if data.get("map_id")!=self.active_map_id:
+                    raise RequestError("区域地图与当前地图不一致",409)
+                rooms=self.store.save_rooms(self.active_map_id,data.get("rooms"))
+            self.event("rooms_saved","房间区域已保存",map_id=self.active_map_id)
+            return {"rooms":rooms}
         if path == "/api/navigation-profile":
             enabled=data.get("depth_enabled")
             if type(enabled) is not bool:raise RequestError("depth_enabled必须是布尔值")
@@ -458,6 +620,7 @@ class ConsoleApp:
         if path == "/api/motion":
             return self.set_motion(data.get("enabled"))
         if path == "/api/mode":
+            self.processes.search_enabled=False
             return self.change_mode(data.get("mode"))
         if path == "/api/maps/save":
             with self.lock:
@@ -535,18 +698,21 @@ class ConsoleApp:
         if path == "/api/tasks/pause":
             with self.lock:
                 self._idle_best_effort()
+                self.search.pause()
                 return self.task.pause()
         if path == "/api/tasks/resume":
             with self.lock:
                 self._motion_ready()
                 if self.owner:
                     raise RequestError("请先释放手动控制", 409)
+                self.search.resume()
                 return self.task.resume()
         if path == "/api/tasks/stop":
             with self.lock:
                 self.owner = self.owner_token = None
                 self._idle_best_effort()
                 result = self.task.stop()
+                self.search.stop(reason="用户停止任务")
             self.event("task_stopped", "已撤销任务和手动控制，速度守护将保持停车")
             return result
         if path == "/api/control/claim":
@@ -645,7 +811,7 @@ class ConsoleHTTPServer(ThreadingHTTPServer):
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
-    server_version = "RoboCupConsole/0.4.6"
+    server_version = "RoboCupConsole/0.5.1"
 
     def log_message(self, format, *args):
         # Never log query strings, authentication headers, or request bodies.
@@ -720,6 +886,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 value = app.current_map()
             elif url.path == "/api/scan":
                 value = app.scan()
+            elif url.path == "/api/search/frame":
+                value = app.search_frame()
             elif url.path == "/api/logs":
                 value = app.export_logs()
             elif url.path == "/api/waypoints":
@@ -774,7 +942,7 @@ def main():
     parser.add_argument("--data-dir", default=str(Path.cwd() / ".runtime" / "navigation"))
     parser.add_argument("--import-map", action="append", default=[], help="从现有YAML+PGM导入独立地图版本，可重复")
     parser.add_argument("--allow-local-access", action="store_true", help="直接回环地址连接免访问口令；仍校验会话及来源")
-    parser.add_argument("--depth-navigation", action="store_true", help="启动时选择深度避障试验模式，仍默认禁运动")
+    parser.add_argument("--depth-navigation", action=argparse.BooleanOptionalAction, default=True, help="导航自动启用深度避障，启动时运动关闭")
     parser.add_argument("--allow-motion", action="store_true", help="兼容启动时启用运动；默认关闭，可在控制台中显式启用")
     args = parser.parse_args()
     access_key = os.environ.get("ROBOCUP_CONSOLE_ACCESS_KEY")

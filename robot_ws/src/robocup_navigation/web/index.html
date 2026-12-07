@@ -30,6 +30,7 @@
     <button class="tab active" data-tab="mapping" type="button" aria-selected="true"><span>01</span>现场建图</button>
     <button class="tab" data-tab="waypoints" type="button" aria-selected="false"><span>02</span>地图与点位</button>
     <button class="tab" data-tab="tasks" type="button" aria-selected="false"><span>03</span>比赛执行</button>
+      <button class="tab" data-tab="search" type="button" aria-selected="false">寻物任务</button>
     <div class="tab-tail">车端运行 · 浏览器操作</div>
   </nav>
 
@@ -125,7 +126,7 @@
         <div class="panel-title"><span class="eyebrow">AUTONOMOUS MISSION</span><h2>确认路线，开始执行</h2><p>入口用来定位；默认目标为四个房间和出口。</p></div>
         <div id="task-state-card" class="task-state-card"><span id="task-state-label">尚未开始</span><strong id="task-progress-text">等待任务</strong><div class="progress-track"><div id="task-progress-bar"></div></div><p id="task-detail">在地图与点位页准备目标，然后检查路线。</p></div>
         <div id="readiness-checks" class="readiness-checks"></div>
-        <label class="depth-option"><input id="depth-navigation-toggle" type="checkbox"> 深度避障（试验，需先完成安装校准）</label><p id="depth-navigation-note" class="helper">空闲模式下选择；仅导航时启动相机。此开关不代表已完成避障验收。</p>
+        <label class="depth-option"><input id="depth-navigation-toggle" type="checkbox"> 自动深度避障</label><p id="depth-navigation-note" class="helper">空闲模式下选择；仅导航时启动相机。此开关不代表已完成避障验收。</p>
         <button id="navigation-start" class="button secondary full-width" type="button">切换到导航模式</button>
         <div class="section-title route-heading"><h3>本次路线 <span id="route-count" class="count">0</span></h3><button id="route-default" class="text-button" type="button">使用默认目标</button></div>
         <p class="helper">顺序即执行顺序。可加入途经点，任务开始后锁定编辑。</p>
@@ -134,6 +135,33 @@
         <div class="mission-actions"><button id="task-start" class="button primary full-width" type="button">开始自主任务</button><div class="button-row"><button id="task-pause" class="button secondary" type="button">暂停任务</button><button id="task-resume" class="button teal" type="button">继续任务</button></div></div>
         <p id="motion-disabled-note" class="notice" hidden>运动尚未启用。请点击上方「启用运动」。切换运动许可不需要重启建图。</p>
         <details class="panel-section event-section"><summary>最近运行记录</summary><ol id="event-list" class="event-list"></ol><button id="logs-export" class="button secondary full-width" type="button">下载运行日志 JSON</button><p class="helper">导出操作台记录；不包含地图原图、点位备份或实车验收结论。</p></details>
+      </section>
+
+
+      <section id="panel-search" class="tab-panel" hidden>
+        <div class="panel-title"><h2>多目标寻物</h2><p>标注房间，选择目标和观察点。任务自动启用深度避障。</p></div>
+        <section class="panel-section">
+          <div class="section-title"><h3>房间范围</h3></div>
+          <label class="field">区域名称<input id="room-name" maxlength="40" placeholder="例如：餐厅、走廊"></label>
+          <div class="button-row"><button id="room-draw" class="button secondary" type="button">地图圈选区域</button><button id="room-undo" class="button ghost" type="button">撤销顶点</button></div>
+          <p id="room-draft-note" class="helper">沿房间边界逐点点击，至少三个顶点后保存。</p>
+          <div class="button-row"><button id="room-save" class="button primary" type="button">保存区域</button><button id="room-cancel" class="button ghost" type="button">取消圈选</button></div>
+          <div id="room-list" class="search-room-list"></div>
+        </section>
+        <section class="panel-section"><div class="section-title"><h3>目标清单</h3></div><div id="search-targets" class="search-targets"></div></section>
+        <section class="panel-section">
+          <div class="section-title"><h3>搜索观察点</h3></div>
+          <p class="helper">选择能看清地面的航点。每点按相机视野分方向观察，检测结果按拍摄时刻定位。</p>
+          <div id="search-points" class="search-points"></div>
+        </section>
+        <section class="panel-section"><div class="section-title"><h3>识别画面</h3></div><img id="search-camera" alt="当前YOLO识别画面" hidden><p id="search-camera-note" class="helper">准备寻物后显示相机画面。</p></section>
+        <p id="search-readiness" class="helper" role="status">先标注区域，再准备寻物。</p>
+        <button id="search-prepare" class="button secondary full-width" type="button">准备寻物 · 自动启用避障</button>
+        <p class="helper">准备完成后，在地图上确认初始定位，再启用运动。</p>
+        <button id="search-start" class="button primary full-width" type="button">开始寻物</button>
+        <div class="button-row"><button id="search-pause" class="button secondary" type="button">暂停</button><button id="search-resume" class="button teal" type="button">继续</button></div>
+        <button id="search-stop" class="button danger full-width" type="button">停止寻物</button>
+        <section class="panel-section"><div class="section-title"><h3>寻物结果</h3></div><p id="search-state" class="helper" role="status">尚未开始</p><div id="search-results"></div></section>
       </section>
 
       <details id="manual-panel" class="manual-panel">

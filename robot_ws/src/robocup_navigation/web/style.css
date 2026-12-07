@@ -28,3 +28,14 @@
 .key-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:10px 0 12px;font-size:9px;color:#6c8291}
 .key-grid span{display:flex;align-items:center;gap:6px;background:#f1f6f8;border-radius:6px;padding:5px 6px;line-height:1.25}
 .key-grid kbd{font-family:'Segoe UI',sans-serif;font-size:11px;font-weight:600;line-height:1;color:#3c5d73;background:#fff;border:1px solid #d9e3e9;border-bottom-width:2px;border-radius:4px;padding:3px 5px;min-width:18px;text-align:center}
+
+.search-targets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.search-targets label { display: flex; align-items: center; gap: 8px; }
+.search-targets input[type=number] { width: 54px; margin-left: auto; padding: 6px; border: 1px solid #d5e2ea; border-radius: 8px; }
+.search-points { display: grid; gap: 10px; }
+.search-points label { display: flex; align-items: center; gap: 10px; }
+.search-room-list>div { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
+#panel-search .full-width { margin-bottom: 10px; }
+#search-results p { padding: 10px; background: #f0f6f8; border-radius: 8px; }
+
+#search-camera { width: 100%; border-radius: 10px; }

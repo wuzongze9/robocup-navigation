@@ -394,3 +394,29 @@ class MapStore:
             "data": _occupancy(width, height, maximum, pixels, bool(negate), free, occupied),
         }
         return self.save_grid(name if name is not None else path.stem, grid)
+
+    def rooms(self, map_id):
+        with self._lock:
+            self.get_map(map_id)
+            path = self._directory(map_id) / "rooms.json"
+            if not path.exists():
+                return []
+            from .semantic import validate_rooms
+            return validate_rooms(json.loads(path.read_text(encoding="utf-8")))
+
+    def save_rooms(self, map_id, rooms):
+        from .semantic import validate_rooms
+        rooms = validate_rooms(rooms)
+        with self._lock:
+            grid = self.get_grid(map_id)
+            # Validate map extent in the grid's rotated world coordinates.
+            origin = grid["origin"]
+            c, s = math.cos(origin["yaw"]), math.sin(origin["yaw"])
+            for room in rooms:
+                for x, y in room["vertices"]:
+                    dx, dy = x-origin["x"], y-origin["y"]
+                    u, v = c*dx+s*dy, -s*dx+c*dy
+                    if not 0<=u<=grid["width"]*grid["resolution"] or not 0<=v<=grid["height"]*grid["resolution"]:
+                        raise ValueError("区域顶点超出当前地图")
+            _atomic_json(self._directory(map_id) / "rooms.json", rooms)
+        return deepcopy(rooms)

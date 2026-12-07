@@ -23,7 +23,7 @@ class MonitorPolicyTests(unittest.TestCase):
             lock=threading.RLock(), task=SimpleNamespace(snapshot=lambda: {"state": "running"}),
             owner=None, owner_token=None, owner_updated=0.0, manual_updated=0.0,
             backend=backend, health=lambda: {"localization_ready": True, "guard_ready": True},
-            mode_error=None,
+            mode_error=None, _search_tick=lambda: None,
         )
         app._idle_best_effort = lambda: ConsoleApp._idle_best_effort(app)
         ConsoleApp._monitor(app)

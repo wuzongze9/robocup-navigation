@@ -164,6 +164,21 @@ class NavigationHTTPTests(unittest.TestCase):
         status, _ = self.request("/api/initial-pose", {"x": float("nan"), "y": 1, "yaw": 0}, headers)
         self.assertEqual(status, 400)
 
+    def test_search_preview_requires_access_and_rejects_old_map_frames(self):
+        frame={"map_id":self.app.active_map_id,"epoch":self.app.scan_epoch(),
+               "stamp_ns":time.time_ns(),"image":"data:image/jpeg;base64,/9j/2Q=="}
+        self.app.backend.search_preview=lambda:dict(frame)
+        for headers in ({},{"X-RoboCup-Access-Key":"wrong"}):
+            status,result=self.request("/api/search/frame",headers=headers)
+            self.assertEqual(status,401)
+            self.assertNotIn("image",result)
+        headers={"X-RoboCup-Access-Key":"test-access-key"}
+        status,result=self.request("/api/search/frame",headers=headers)
+        self.assertEqual(status,200)
+        self.assertEqual(result["image"],frame["image"])
+        frame["map_id"]="previous-map"
+        self.assertIsNone(self.request("/api/search/frame",headers=headers)[1]["image"])
+
     def test_logs_export_is_authenticated_and_contains_recorded_events(self):
         status, _ = self.request("/api/logs")
         self.assertEqual(status, 401)

@@ -7,6 +7,7 @@ can import it for offline use; ``start`` reports missing ROS dependencies.
 from __future__ import annotations
 
 from array import array
+from collections import deque
 import copy
 from dataclasses import dataclass, field
 import hashlib
@@ -145,6 +146,10 @@ class RosBackend:
         self._depth_required = False
         self._depth_status = None
         self._depth_received = None
+        self._search_preview = None
+        self._vision_status = None
+        self._vision_received = None
+        self._object_detections = deque(maxlen=100)
         self._guard_received = None
         self._guard = None
         self._amcl_seen = False
@@ -277,6 +282,8 @@ class RosBackend:
                 'scan_age': scan_age, 'tf_age': self._tf_age, 'odom_age': odom_age,
                 'odom_velocity': copy.deepcopy(self._odom_velocity),
                 'guard_ready': guard_ready, 'guard_age': guard_age,
+                'vision_ready': bool(self._vision_status and self._vision_status.get('ready') is True and self._age(self._vision_received) is not None and self._age(self._vision_received)<.6),
+                'vision_status': copy.deepcopy(self._vision_status),
                 'depth_ready': bool(self._depth_status and self._depth_status.get('ready') is True and self._depth_status.get('calibration_verified') is True and self._depth_received is not None and time.monotonic()-self._depth_received <= .5),
                 'depth_status': copy.deepcopy(self._depth_status),
                 'guard': copy.deepcopy(self._guard),
@@ -307,6 +314,22 @@ class RosBackend:
                                         and time.monotonic() - self._discovery_at < 1.0
                                         and self._discovery_error is None),
             }
+
+    def search_preview(self):
+        with self._lock:
+            return dict(self._search_preview) if self._search_preview else None
+
+    def pop_object_detections(self):
+        with self._lock:
+            rows = list(self._object_detections)
+            self._object_detections.clear()
+        return rows
+
+    def say_search(self, item):
+        self._require_running()
+        message = String()
+        message.data = json.dumps(item, ensure_ascii=False, allow_nan=False)
+        self._node._safe_publish(self._node.search_speech, message)
 
     def get_map(self):
         # on_map publishes a new grid; it never mutates a published grid.
@@ -856,6 +879,9 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
         sensors = QoSProfile(depth=5, reliability=ReliabilityPolicy.BEST_EFFORT)
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.search_speech = self.create_publisher(String, '/robocup/search/speech', 10)
+        self.create_subscription(String, '/robocup/search/detections', self.on_object_detections, 5)
+        self.create_subscription(String, '/robocup/search/vision_status', self.on_vision_status, 5)
         self.mode = self.create_publisher(String, '/robocup/control_mode', 1)
         self.manual = self.create_publisher(Twist, '/robocup/manual_cmd_vel', 1)
         self.initial_pose = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 1)
@@ -894,6 +920,35 @@ class _BackendNode(Node if _ROS_AVAILABLE else object):
                 self.backend._runtime_error = str(error)
                 self.backend._mode = 'idle'
             return False
+
+    def on_vision_status(self, message):
+        try:
+            value = json.loads(message.data)
+            if not isinstance(value, dict) or value.get("protocol") != 1:
+                return
+        except (ValueError, TypeError):
+            return
+        with self.backend._lock:
+            self.backend._vision_status = value
+            self.backend._vision_received = time.monotonic()
+
+    def on_object_detections(self, message):
+        if len(message.data)>200_000:
+            return
+        try:
+            value = json.loads(message.data)
+            if (not isinstance(value, dict) or value.get("protocol") != 1
+                    or not isinstance(value.get("detections"), list)
+                    or len(value["detections"])>100):
+                return
+        except (ValueError, TypeError):
+            return
+        with self.backend._lock:
+            image = value.pop("image",None)
+            if isinstance(image,str) and image.startswith("data:image/jpeg;base64,") and len(image)<150_000:
+                self.backend._search_preview = {key:value.get(key) for key in ("stamp_ns","map_id","epoch","run_id")}
+                self.backend._search_preview["image"] = image
+            self.backend._object_detections.append(value)
 
     def on_map(self, message):
         width, height = int(message.info.width), int(message.info.height)

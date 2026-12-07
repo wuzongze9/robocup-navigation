@@ -194,8 +194,8 @@
       button.classList.toggle("active", active);
       button.setAttribute("aria-selected", String(active));
     });
-    ["mapping", "waypoints", "tasks"].forEach((name) => { $("panel-" + name).hidden = name !== next; });
-    if (next !== "waypoints" && tool !== "pan") setTool("pan");
+    ["mapping", "waypoints", "tasks", "search"].forEach((name) => { $("panel-" + name).hidden = name !== next; });
+    if (!["waypoints","search"].includes(next) && tool !== "pan") setTool("pan");
     $("manual-panel").open = next === "mapping";
     draw();
   }
@@ -207,10 +207,11 @@
     // page too; switching tabs alone is not enough.
     if (next === "initial") disarmManual("进入初始定位后请重新启用键盘遥控");
     tool = next;
-    if (next !== "pan") setTabForPointTool();
+    if (next === "room") setTab("search");
+    else if (next !== "pan") setTabForPointTool();
     $$("[data-tool]").forEach((button) => button.classList.toggle("selected", button.dataset.tool === next));
     canvas.classList.toggle("drawing", next !== "pan");
-    const hint = next === "pan" ? "拖动平移 · 滚轮或双指缩放" : next === "initial" ? "点位置并拖朝向，之后点击「确认设置初始位姿」" : "点位置并拖朝向，之后点击「保存航点」";
+    const hint = next === "room" ? "沿区域边界逐点点击，然后保存区域" : next === "pan" ? "拖动平移 · 滚轮或双指缩放" : next === "initial" ? "点位置并拖朝向，之后点击「确认设置初始位姿」" : "点位置并拖朝向，之后点击「保存航点」";
     $("interaction-hint").textContent = hint;
     $("interaction-hint").classList.toggle("accent", next !== "pan");
     draw();
@@ -220,7 +221,7 @@
     if (tab !== "waypoints") disarmManual("切换页面后请重新启用键盘遥控");
     tab = "waypoints";
     $$(".tab").forEach((button) => { const active = button.dataset.tab === tab; button.classList.toggle("active", active); button.setAttribute("aria-selected", String(active)); });
-    ["mapping", "waypoints", "tasks"].forEach((name) => { $("panel-" + name).hidden = name !== tab; });
+    ["mapping", "waypoints", "tasks", "search"].forEach((name) => { $("panel-" + name).hidden = name !== tab; });
     if ($("workspace").classList.contains("sidebar-closed")) toggleSidebar();
   }
 
@@ -308,7 +309,8 @@
       if (waypointMapId !== activeMapId() || Date.now() - lastWaypointsFetch > 5000) await loadWaypoints();
       if (taskLocked() && tool !== "pan") setTool("pan");
       if (hold && !canDrive()) disarmManual("运动条件改变，已释放手动控制");
-      renderState();
+      renderState(); renderSearch();
+      if (tab === "search") void refreshSearchFrame();
     } catch (error) {
       connectionOK = false;
       scanLayer.fail("连接中断，激光已隐藏");
@@ -427,7 +429,7 @@
     $("initial-confirm").disabled = !edit || !draft || draft.kind !== "initial" || state?.robot_mode !== "navigation";
     ["point-name", "point-role", "point-preset", "draft-yaw"].forEach((id) => { $(id).disabled = !edit; });
     $("depth-navigation-toggle").checked = Boolean(state?.depth_navigation);
-    $("depth-navigation-toggle").disabled = !connectionOK || busy || taskLocked() || !["idle", "error"].includes(state?.robot_mode);
+    $("depth-navigation-toggle").disabled = true;
     $("depth-navigation-note").textContent = !state?.depth_navigation ? "未启用深度避障，当前为原激光导航。空闲时可切换。" : state?.robot_mode !== "navigation" ? "已选择深度避障；切换导航后启动相机，安装校准通过后才能启用运动。" : state?.health?.depth_ready ? "深度观测正常；仍需现场验证代价地图标记与清除。" : "深度未就绪：" + (state?.health?.depth_status?.reason || "等待相机数据及安装校准");
     $("navigation-start").disabled = !connectionOK || !savedMapActive() || busy || taskLocked() || state?.robot_mode === "navigation";
     $("task-start").disabled = !navigationReady() || !route.length || busy || taskLocked() || Boolean(hold) || Boolean(lease);
@@ -729,6 +731,7 @@
       ctx.save(); ctx.translate(cssWidth / 2 + view.pan.x, cssHeight / 2 + view.pan.y); ctx.scale(view.scale, -view.scale); ctx.rotate(view.rotation); ctx.translate(-view.center.x, -view.center.y);
       ctx.translate(map.origin.x, map.origin.y); ctx.rotate(map.origin.yaw); ctx.scale(map.resolution, map.resolution); ctx.translate(0, map.height); ctx.scale(1, -1); ctx.imageSmoothingEnabled = false; ctx.drawImage(bitmap, 0, 0); ctx.restore();
       const overlaysMatch = mapOverlaysMatch();
+      if (overlaysMatch) drawSearchLayers();
       if (overlaysMatch) {
         drawPolyline(taskPoints(), "#37668166", true);
         previewPaths.forEach((path) => drawPolyline(path, "#e5a139", false, 3));
@@ -771,6 +774,10 @@
       const [a, b] = Array.from(pointers.values()); gesture = { kind: "pinch", distance: distance(a, b), scale: view.scale, anchor: screenToWorld(midpoint(a, b)) }; return;
     }
     if (pointers.size > 2) return;
+    if (tool === "room" && canEdit() && map) {
+      const point=screenToWorld(position); roomDraft.push([point.x,point.y]);
+      gesture=null; renderSearch(); draw(); return;
+    }
     if (tool !== "pan" && canEdit() && map) {
       gesture = { kind: "draw", start: position, previousDraft: draft ? { ...draft } : null, previousId: selectedId };
       const world = screenToWorld(position); selectedId = null; draft = { ...world, yaw: 0, name: $("point-name").value || "", role: $("point-role").value || "goal", kind: tool === "initial" ? "initial" : "waypoint", map_id: activeMapId() };
@@ -979,6 +986,165 @@
     } catch (error) { toast("日志未导出：" + error.message, true); }
     finally { logsExporting = false; $("logs-export").textContent = "下载运行日志 JSON"; renderLocks(); }
   });
+
+
+  let roomDraft = [];
+  let searchPointsMap = null;
+  let searchPointIds = new Set();
+  let searchPointsSignature = "";
+  const objectNames = {scissors:"剪刀",orange:"橙子",apple:"苹果",banana:"香蕉",
+    cup:"杯子",book:"书本",keyboard:"键盘",mouse:"鼠标"};
+
+  let searchFrameBusy=false;
+  async function refreshSearchFrame() {
+    if (searchFrameBusy || document.hidden) return;
+    searchFrameBusy=true;
+    try {
+      // api() supplies the access key and authenticates 401 responses.
+      const frame=await api("/api/search/frame");
+      const valid=frame.image && frame.map_id===activeMapId() && frame.epoch===state?.scan_epoch;
+      $("search-camera").hidden=!valid;
+      if (valid) $("search-camera").src=frame.image;
+      $("search-camera-note").textContent=valid ? "识别画面 · "+frame.age.toFixed(1)+" s 前" : "等待当前地图的识别画面。";
+    } catch (_) {
+      $("search-camera").hidden=true;
+      $("search-camera-note").textContent="识别画面暂不可用。";
+    } finally { searchFrameBusy=false; }
+  }
+
+  function renderSearch() {
+    const search = state?.search || {};
+    const rooms = state?.search_rooms || [];
+    const busy = ["running", "paused"].includes(search.state);
+    if (searchPointsMap !== activeMapId()) {
+      searchPointsMap = activeMapId();
+      searchPointIds = new Set(waypoints.filter(p => p.role !== "start" && !["入口","出口"].includes(p.name)).map(p => p.id));
+      searchPointsSignature = "";
+      roomDraft = [];
+    }
+    const eligible = waypoints.filter(p => p.role !== "start" && !["入口","出口"].includes(p.name));
+    const signature = JSON.stringify(eligible.map(p => [p.id,p.name]));
+    if (signature !== searchPointsSignature) {
+      searchPointsSignature = signature;
+      const list = $("search-points"); list.replaceChildren();
+      eligible.forEach(point => {
+        const label = document.createElement("label");
+        const input = document.createElement("input"); input.type = "checkbox";
+        input.checked = searchPointIds.has(point.id);
+        input.dataset.searchPoint = point.id;
+        input.addEventListener("change", () => {
+          if (input.checked) searchPointIds.add(point.id); else searchPointIds.delete(point.id);
+        });
+        label.append(input,document.createTextNode(point.name)); list.append(label);
+      });
+      if (!eligible.length) list.textContent = "先在地图与点位页录入观察点。";
+    }
+    $$("[data-search-point]").forEach(input => { input.disabled = busy; });
+    $$("[data-search-target], [data-search-quantity]").forEach(input => { input.disabled = busy; });
+    const list = $("room-list"); list.replaceChildren();
+    rooms.forEach((room,index) => {
+      const row = document.createElement("div");
+      const name = document.createElement("span"); name.textContent = room.name;
+      const button = document.createElement("button"); button.type = "button";
+      button.className = "text-button"; button.textContent = "删除"; button.disabled = !canEdit();
+      button.addEventListener("click", () => void action("/api/rooms", {
+        map_id: activeMapId(), rooms: rooms.filter((_,i) => i !== index)
+      }, "区域已删除"));
+      row.append(name,button); list.append(row);
+    });
+    $("room-draft-note").textContent = roomDraft.length ? "已选 "+roomDraft.length+" 个顶点，按顺序连接后保存。" : "沿房间边界逐点点击，至少三个顶点后保存。";
+    ["room-draw","room-undo","room-cancel"].forEach(id => { $(id).disabled = !canEdit(); });
+    $("room-save").disabled = !canEdit() || roomDraft.length < 3;
+    const ready = state?.health?.vision_ready;
+    const vision = state?.health?.vision_status;
+    $("search-readiness").textContent = ready ? "相机、识别与语音已就绪，确认初始定位后开始。" :
+      vision?.reason || "准备寻物后加载相机和YOLO模型。";
+    $("search-prepare").disabled = busy || !connectionOK || changingMode();
+    $("search-start").disabled = busy || !rooms.length || !motionReady() || !state?.health?.localization_ready || !ready;
+    $("search-pause").disabled = search.state !== "running";
+    $("search-resume").disabled = search.state !== "paused" || state?.task?.state !== "paused";
+    $("search-stop").disabled = !busy;
+    const names = {idle:"尚未开始",stopped:"已停止",running:"寻物进行中",paused:"已暂停",
+      succeeded:"全部目标已找到",partial:"观察路线已完成，仍有未确认目标",failed:"寻物失败"};
+    $("search-state").textContent = (names[search.state] || "尚未开始") + (search.state === "running" ? (search.phase === "observing" ? " · 停车观察与确认" : " · 前往观察点") : "") + (search.reason ? " · " + search.reason : "");
+    const results = $("search-results"); results.replaceChildren();
+    (search.targets || []).forEach(target => {
+      const row = document.createElement("p");
+      row.textContent = target.name+"　"+target.found+" / "+target.required;
+      results.append(row);
+    });
+    (search.findings || []).forEach(item => {
+      const row = document.createElement("p");
+      row.textContent = item.name+" · "+item.room+" · X "+item.x.toFixed(2)+" m / Y "+item.y.toFixed(2)+" m";
+      results.append(row);
+    });
+  }
+
+  function drawSearchLayers() {
+    const rooms = state?.search_rooms || [];
+    for (const room of rooms) {
+      if (!room.vertices?.length) continue;
+      ctx.beginPath();
+      room.vertices.forEach((vertex,index) => {
+        const p = worldToScreen({x:vertex[0],y:vertex[1]});
+        if (index) ctx.lineTo(p.x,p.y); else ctx.moveTo(p.x,p.y);
+      });
+      ctx.closePath(); ctx.fillStyle = "#008b8510"; ctx.fill();
+      ctx.strokeStyle = "#008b8566"; ctx.lineWidth = 1; ctx.stroke();
+      const x = room.vertices.reduce((n,v) => n+v[0],0)/room.vertices.length;
+      const y = room.vertices.reduce((n,v) => n+v[1],0)/room.vertices.length;
+      const p = worldToScreen({x,y});
+      ctx.fillStyle = "#28665d"; ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(room.name,p.x,p.y);
+    }
+    if (roomDraft.length) {
+      ctx.beginPath();
+      roomDraft.forEach((v,index) => {
+        const p=worldToScreen({x:v[0],y:v[1]});
+        if (index) ctx.lineTo(p.x,p.y); else ctx.moveTo(p.x,p.y);
+      });
+      ctx.strokeStyle="#008b85"; ctx.lineWidth=2; ctx.stroke();
+      roomDraft.forEach(v => { const p=worldToScreen({x:v[0],y:v[1]}); ctx.beginPath(); ctx.arc(p.x,p.y,4,0,TAU); ctx.fillStyle="#008b85"; ctx.fill(); });
+    }
+    if (state?.search?.map_id !== activeMapId()) return;
+    (state.search.findings || []).forEach(item => {
+      const p=worldToScreen(item);
+      ctx.beginPath(); ctx.arc(p.x,p.y,7,0,TAU); ctx.fillStyle="#e3901f"; ctx.fill();
+      ctx.fillStyle="#173c56"; ctx.textAlign="left"; ctx.fillText(item.name,p.x+10,p.y-8);
+    });
+  }
+
+  Object.entries(objectNames).forEach(([label,name]) => {
+    const row=document.createElement("label");
+    const check=document.createElement("input"); check.type="checkbox"; check.dataset.searchTarget=label;
+    const quantity=document.createElement("input"); quantity.type="number"; quantity.min="1"; quantity.max="10"; quantity.value="1";
+    quantity.dataset.searchQuantity=label; quantity.setAttribute("aria-label",name+"数量");
+    row.append(check,document.createTextNode(name),quantity); $("search-targets").append(row);
+  });
+  $("room-draw").addEventListener("click", () => {
+    if (!canEdit()) return;
+    roomDraft=[]; setTool("room"); renderSearch(); draw();
+  });
+  $("room-undo").addEventListener("click", () => { roomDraft.pop(); renderSearch(); draw(); });
+  $("room-cancel").addEventListener("click", () => { roomDraft=[]; setTool("pan"); renderSearch(); draw(); });
+  $("room-save").addEventListener("click", () => {
+    const name=$("room-name").value.trim();
+    if (!name || roomDraft.length<3) { toast("填写区域名称并选取至少三个顶点。",true); return; }
+    void action("/api/rooms",{map_id:activeMapId(),rooms:[...(state?.search_rooms || []),{name,vertices:roomDraft}]},
+      "区域已保存",() => { roomDraft=[]; setTool("pan"); });
+  });
+  $("search-prepare").addEventListener("click", () => void action("/api/search/prepare",{},"已准备相机和避障，请等待模型加载并确认初始定位。"));
+  $("search-start").addEventListener("click", () => {
+    const targets={};
+    $$("[data-search-target]").forEach(input => {
+      if (input.checked) targets[input.dataset.searchTarget]=Number(document.querySelector('[data-search-quantity="'+input.dataset.searchTarget+'"]').value);
+    });
+    if (!Object.keys(targets).length || !searchPointIds.size) { toast("请选择目标与观察点。",true); return; }
+    void action("/api/search/start",{map_id:activeMapId(),waypoint_ids:[...searchPointIds],targets},"多目标寻物已开始");
+  });
+  $("search-pause").addEventListener("click", () => void action("/api/tasks/pause",{},"寻物已请求暂停"));
+  $("search-resume").addEventListener("click", () => void action("/api/tasks/resume",{},"寻物已继续"));
+  $("search-stop").addEventListener("click", () => void action("/api/tasks/stop",{},"寻物已停止"));
 
   new ResizeObserver(resizeCanvas).observe($("canvas-wrap"));
   new ResizeObserver(() => document.documentElement.style.setProperty("--chrome-height", $("sticky-chrome").getBoundingClientRect().height + "px")).observe($("sticky-chrome"));
