@@ -76,25 +76,36 @@ def room_at(rooms, position, margin=.12):
 
 
 def locate_boxes(points_depth, boxes, color_k, color_d, color_from_depth,
-                 base_from_depth, map_from_depth, minimum_height=.015):
+                 base_from_depth, map_from_depth, minimum_height=.015, diagnostics=None):
     """Project depth into RGB; retain 3D map coordinates from the depth frame.
 
     All transforms belong to the paired camera timestamps. A robot pose at
     speech time is never an input to this function.
     """
     points = np.asarray(points_depth, dtype=float).reshape(-1,3)
+    summary={"input_points":len(points),"minimum_height":minimum_height}
+    def finish(reason, **values):
+        if diagnostics is not None:
+            diagnostics.append({**summary,**values,"reason":reason})
     def transformed(values, tf):
         t, q = tf
         return values @ rotation_matrix(q).T + np.asarray(t)
     valid = np.isfinite(points).all(axis=1) & (points[:,2]>.25) & (points[:,2]<4.)
     points = points[valid]
+    summary["range_points"]=len(points)
     if not len(points):
+        for _ in boxes:finish("no_valid_depth")
         return [None for _ in boxes]
     base = transformed(points, base_from_depth)
     color = transformed(points, color_from_depth)
     keep = (base[:,2]>=minimum_height) & (base[:,2]<2.) & (color[:,2]>.1)
+    summary["height_points"]=int(np.count_nonzero(keep))
+    # Keep pre-height coordinates for diagnostics of each supplied image box.
+    unfiltered_color=color if diagnostics is not None else None
+    unfiltered_base=base
+    unfiltered_depth=points if diagnostics is not None else None
     points, color = points[keep], color[keep]
-    if not len(points):
+    if not len(points) and diagnostics is None:
         return [None for _ in boxes]
     k = np.asarray(color_k,dtype=float).reshape(3,3)
     distortion = np.asarray(color_d,dtype=float).ravel()
@@ -103,17 +114,21 @@ def locate_boxes(points_depth, boxes, color_k, color_d, color_from_depth,
         raise ValueError("RGB内参或畸变模型无效")
     coeff = np.zeros(5)
     coeff[:len(distortion)] = distortion
-    x,y = color[:,0]/color[:,2],color[:,1]/color[:,2]
-    r2 = x*x+y*y
-    radial = 1+coeff[0]*r2+coeff[1]*r2*r2+coeff[4]*r2*r2*r2
-    xd = x*radial+2*coeff[2]*x*y+coeff[3]*(r2+2*x*x)
-    yd = y*radial+coeff[2]*(r2+2*y*y)+2*coeff[3]*x*y
-    pixels = np.column_stack((k[0,0]*xd+k[0,1]*yd+k[0,2],
-                              k[1,0]*xd+k[1,1]*yd+k[1,2]))
+    def project(values):
+        x,y = values[:,0]/values[:,2],values[:,1]/values[:,2]
+        r2 = x*x+y*y
+        radial = 1+coeff[0]*r2+coeff[1]*r2*r2+coeff[4]*r2*r2*r2
+        xd = x*radial+2*coeff[2]*x*y+coeff[3]*(r2+2*x*x)
+        yd = y*radial+coeff[2]*(r2+2*y*y)+2*coeff[3]*x*y
+        return np.column_stack((k[0,0]*xd+k[0,1]*yd+k[0,2],
+                                k[1,0]*xd+k[1,1]*yd+k[1,2]))
+    pixels=project(color)
+    pre_pixels=project(unfiltered_color) if diagnostics is not None else None
     result = []
     for box in boxes:
         x1,y1,x2,y2 = map(float,box)
         if not all(math.isfinite(v) for v in (x1,y1,x2,y2)) or x2<=x1 or y2<=y1:
+            finish("invalid_box")
             result.append(None)
             continue
         # The central area and floor rejection reduce background contamination.
@@ -121,21 +136,37 @@ def locate_boxes(points_depth, boxes, color_k, color_d, color_from_depth,
         hit = ((pixels[:,0]>=x1+dx)&(pixels[:,0]<=x2-dx)&
                (pixels[:,1]>=y1+dy)&(pixels[:,1]<=y2-dy))
         subset = points[hit]
+        detail={"roi_points_after_height":len(subset)}
+        if pre_pixels is not None:
+            pre_hit=((pre_pixels[:,0]>=x1+dx)&(pre_pixels[:,0]<=x2-dx)&
+                     (pre_pixels[:,1]>=y1+dy)&(pre_pixels[:,1]<=y2-dy)&
+                     (unfiltered_color[:,2]>.1))
+            detail["roi_points_before_height"]=int(np.count_nonzero(pre_hit))
+            heights=unfiltered_base[pre_hit,2]
+            depths=unfiltered_depth[pre_hit,2]
+            detail["roi_depth_quantiles"]=(np.quantile(depths,[.1,.5,.9]).tolist() if len(depths) else None)
+            detail["roi_height_quantiles"]=(np.quantile(heights,[.1,.5,.9]).tolist() if len(heights) else None)
         if len(subset)<6:
+            finish("insufficient_roi_depth",**detail)
             result.append(None)
             continue
         # Select the nearest coherent depth cluster, retaining robust spread.
         anchor = np.quantile(subset[:,2], .2)
         subset = subset[np.abs(subset[:,2]-anchor)<.08]
+        detail["cluster_points"]=len(subset)
         if len(subset)<6:
+            finish("insufficient_cluster",**detail)
             result.append(None)
             continue
         center = np.median(subset,axis=0)
         spread = float(np.quantile(np.linalg.norm(subset-center,axis=1),.8))
+        detail["spread"]=spread
         if spread>.15:
+            finish("depth_too_spread",**detail)
             result.append(None)
             continue
         position = transformed(center[None,:], map_from_depth)[0]
+        finish("ok",**detail)
         result.append({"x":float(position[0]),"y":float(position[1]),"z":float(position[2]),
                        "uncertainty":max(.03,spread),"depth_points":len(subset)})
     return result

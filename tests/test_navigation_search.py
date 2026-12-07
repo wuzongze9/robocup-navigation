@@ -42,6 +42,20 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(capture_geometry(lookup,100_000_000_000,False),
                          (IDENTITY,IDENTITY,None))
 
+    def test_depth_diagnostics_distinguish_missing_depth_and_floor_rejection(self):
+        k=[100.,0,100.,0,100.,100.,0,0,1.]
+        details=[]
+        self.assertEqual(locate_boxes([],[[90,90,110,110]],k,[],IDENTITY,
+                         IDENTITY,IDENTITY,diagnostics=details),[None])
+        self.assertEqual(details[0]["reason"],"no_valid_depth")
+        points=np.array([[i*.0001,0.,1.] for i in range(20)])
+        details=[]
+        self.assertEqual(locate_boxes(points,[[90,90,110,110]],k,[],IDENTITY,
+            ((0,0,-1),(0,0,0,1)),IDENTITY,diagnostics=details),[None])
+        self.assertEqual(details[0]["reason"],"insufficient_roi_depth")
+        self.assertEqual(details[0]["roi_points_before_height"],20)
+        self.assertEqual(details[0]["roi_points_after_height"],0)
+
     def test_rgb_padding_and_channel_order(self):
         from types import SimpleNamespace as NS
         from robocup_navigation.search_vision import bgr_image
